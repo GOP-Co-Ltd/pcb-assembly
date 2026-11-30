@@ -5,6 +5,7 @@
 - POST /api/machine/command は命令を MotionStage で実行し、終わった後の位置と原点出しの済んだ軸を返す
   - 400: 可動域の外・原点出しをしていない軸・この機体で使えない命令（焦点 Z・キャップ位置・任意 G-code）
   - 409: 装置が使用中 / 502: ステージが shutdown している
+- 起動したら（lifespan で）裏で MCU へ接続する。開けなければ、次の操作で開き直す
 - GET /api/machine/status は常に 200。開いていないステージには接続せず ``connected=false`` を返す。
   shutdown・切断・壊れた ``[pnp.motion]`` も ``connected=false`` と理由
 - GET /api/machine/limits はステージの可動域（``[pnp.motion]`` から読み、開いていないステージに接続しない）
@@ -15,12 +16,14 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from fastapi.testclient import TestClient
 
-from pcbasm.hal import ContactSettings, MotionState, Velocity
+from pcbasm.hal import ContactSettings, MotionError, MotionState, Velocity, mcu
 from pcbasm.hal.fake import FakeAudioPlayer, FakeMotionStage
+from pcbasm.hal.mcu import McuMotionSettings
 from tests.support.polling import wait_until
 from tests.support.selfupdate import UpdateSandbox, make_update_sandbox
 from tests.support.web import fake_motion_stage, motion_devices, register_gated
@@ -56,10 +59,26 @@ def motion_client(
 
 
 @pytest.fixture
-def unopened_client(webui_settings: Env) -> Iterator[TestClient]:
-    """ステージを注入しない新ファームの機体（MCU を開く口は root conftest が塞いでいる）."""
+def opens(monkeypatch: pytest.MonkeyPatch) -> list[McuMotionSettings]:
+    """MCU を開こうとした設定を記録し、開けない（MCU がつながっていない）ことにする."""
+    attempts: list[McuMotionSettings] = []
+
+    def unplugged(settings: McuMotionSettings) -> NoReturn:
+        attempts.append(settings)
+        raise MotionError("MCU を開けない")
+
+    monkeypatch.setattr(mcu, "open_motion_stage", unplugged)
+    return attempts
+
+
+@pytest.fixture
+def unopened_client(
+    webui_settings: Env, opens: list[McuMotionSettings]
+) -> Iterator[TestClient]:
+    """ステージを注入しない新ファームの機体で、起動時に MCU を開けなかったもの."""
     devices = motion_devices(webui_settings, FakeAudioPlayer(), None)
     with TestClient(create_app(webui_settings, devices=devices)) as client:
+        wait_until(lambda: len(opens) == 1, what="起動時の接続")
         yield client
 
 
@@ -283,15 +302,31 @@ class TestMotionStatus:
         assert response.json()["connected"] is False
         assert response.json()["error"]
 
-    def test_unopened_stage_is_not_connected_without_opening_it(
-        self, unopened_client: TestClient
+    def test_connects_on_startup(
+        self,
+        webui_settings: Env,
+        stage: FakeMotionStage,
+        monkeypatch: pytest.MonkeyPatch,
     ):
-        """開いていないステージには接続しない（開けば root conftest がテストを落とす）."""
+        """操作を待たず、起動したら MCU へ接続する."""
+        monkeypatch.setattr(mcu, "open_motion_stage", lambda _settings: stage)
+        devices = motion_devices(webui_settings, FakeAudioPlayer(), None)
+
+        with TestClient(create_app(webui_settings, devices=devices)) as client:
+            wait_until(
+                lambda: client.get(STATUS).json()["connected"], what="起動時の接続"
+            )
+
+    def test_unopened_stage_is_not_connected_without_opening_it(
+        self, unopened_client: TestClient, opens: list[McuMotionSettings]
+    ):
+        """起動時に開けなかったステージは、状態を見るたびには開き直さない."""
         response = unopened_client.get(STATUS)
 
         assert response.status_code == 200
         assert response.json()["connected"] is False
         assert "接続していません" in response.json()["error"]
+        assert len(opens) == 1
 
     def test_broken_motion_section_is_a_config_error_with_the_reason(
         self, unopened_client: TestClient, webui_settings: Env
@@ -322,13 +357,15 @@ class TestMotionLimits:
             "z": {"min": -40.0, "max": 0.0},
         }
 
-    def test_does_not_open_the_stage(self, unopened_client: TestClient):
-        """ページを開くたびに呼ばれるので、MCU に接続しない（開けば root conftest がテストを落とす）."""
+    def test_does_not_open_the_stage(
+        self, unopened_client: TestClient, opens: list[McuMotionSettings]
+    ):
+        """ページを開くたびに呼ばれるので、MCU に接続しない（起動時の 1 回だけ）."""
         response = unopened_client.get("/api/machine/limits")
 
         assert response.status_code == 200
         assert response.json()["x"] == {"min": 0.0, "max": 68.0}
-        assert "接続していません" in unopened_client.get(STATUS).json()["error"]
+        assert len(opens) == 1
 
 
 class TestMotionEmergencyStop:
