@@ -104,7 +104,7 @@ XYZ ステージは、`machine.toml` に `[pnp.motion]` があれば新ファー
 分岐は `Devices.uses_motion_stage()` だけで決め、塗布機の Klipper の経路（`to_gcode`、`handle_machine_command`、`XYZStage`）は変えない。
 `[pnp.motion]` が読めなくても `[klipper]` が読めれば Klipper の機体とする（緊急停止と操作パネルを Klipper へ届ける）。
 
-- API: `routers/machine.py` の command・status・limits・firmware-restart が、新ファームの機体では `pcbasm.machine.motion_commands` と `MotionStage` を呼ぶ。status と limits は MCU に接続しない（開いているステージと `[pnp.motion]` を読む）。緊急停止は `Devices.emergency_stop` が振り分ける
+- API: `routers/machine.py` の command・status・limits・firmware-restart が、新ファームの機体では `pcbasm.machine.motion_commands` と `MotionStage` を呼ぶ。status と limits は MCU に接続しない（開いているステージと `[pnp.motion]` を読む）。MCU へは backend の起動時（lifespan）に `Devices.connect_motion_stage` が裏で接続し、開けなければ次の操作で開き直す。緊急停止は `Devices.emergency_stop` が振り分ける
 - ジョブ: 終了時の駐機（`hooks.park_after_job`）は、新ファームの機体では開いているステージを止めるだけにする
 - コントローラ操作: ページを持たず、マシン操作パネルの「コントローラ操作」ボタンで始め、もう一度押すと中止する。部品実装機に 1 つだけ登録し、新ファームの機体では XYZ とピンセットのジョブ `gamepad_motion`（仮想スティックもパネルに出す）、それ以外ではピンセットだけのジョブ `gamepad_control` にする（frontend は `web.ui.features.CONTROLLER_JOBS` で machine-info の `stage` からボタンのジョブを選ぶ）。backend は起動時に `uses_motion_stage()` から `Backend.stage` を 1 回だけ決め、`default_catalog(motion_stage=...)` と machine-info の `stage` の両方に使う（再起動まで変えないので、パネルのボタンとジョブが食い違わない）。一方で `/api/machine/*`・緊急停止・駐機は、リクエストごとに `uses_motion_stage()` で経路を選ぶ（緊急停止をいまの設定のステージへ届けるため）。そのため、起動した後に `[pnp.motion]` を足す・消す・直すと、backend を再起動するまで、操作パネルの見た目（machine-info の `stage`）と命令の行き先が食い違う。`[pnp.motion]` を変えたら backend を再起動する。いまは `stage` で絞るページは無いが、機能表の `stage` を書けば machine-info の `stage` でページを絞れる
 - 申告と画面: `GET /api/session/machine-info` の `stage`（`"klipper"` / `"motion"`）で、操作パネルが G-code・焦点 Z・キャップの項目を隠し、Z のボタンの並びを変える

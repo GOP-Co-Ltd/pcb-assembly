@@ -9,6 +9,7 @@ XYZ は machine.toml に ``[pnp.motion]`` があれば新ファームのステ�
 from __future__ import annotations
 
 import functools
+import logging
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -62,6 +63,8 @@ from pcbasm.hal.mcu import (
 from pcbasm.machine.journal import Journal
 from pcbasm.vision import CameraModel, Image
 
+_logger = logging.getLogger(__name__)
+
 EMERGENCY_STOP_TIMEOUT = 10.0
 
 # [klipper] が無く、XYZ を新ファームで動かす機体で Klipper を求められたときの文言
@@ -75,8 +78,8 @@ class Devices:
 
     作っただけでは外部装置へ接続しない。
     Moonraker へは最初の送信か問い合わせで、カメラへは最初に :meth:`frame_hub` を呼んだときに、
-    サーボへは最初に :meth:`servo_bus` を呼んだときに、新ファームのステージへは最初に :meth:`motion_stage` を
-    呼んだときに接続する。
+    サーボへは最初に :meth:`servo_bus` を呼んだときに、新ファームのステージへは :meth:`connect_motion_stage`
+    （WebAPI の起動時）か、最初に :meth:`motion_stage` を呼んだときに接続する。
     Moonraker が起動していなくても作れ、起動した後は作り直さずにそのまま使える。
     """
 
@@ -233,6 +236,18 @@ class Devices:
             if stage is None:
                 stage = self._open_motion(self._read_motion_settings())
             return stage
+
+    def connect_motion_stage(self) -> None:
+        """新ファームの機体なら、ステージを開いておく（WebAPI が起動したときに裏で呼ぶ）.
+
+        Klipper の機体では何もしない。開けないか machine.toml が読めなければ warning に残すだけで投げない
+        （次の :meth:`motion_stage` が開き直す）.
+        """
+        try:
+            if self.uses_motion_stage():
+                self.motion_stage()
+        except (ConfigError, DeviceError) as error:
+            _logger.warning("起動時に XYZ の MCU へ接続できない: %s", error)
 
     def opened_motion_stage(self) -> MotionStage | None:
         """開いている新ファームのステージ（開いていなければ None。ここでは接続しない）.

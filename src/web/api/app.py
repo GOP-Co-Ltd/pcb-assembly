@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
@@ -44,6 +45,14 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 更新通知のための定期 fetch（`GET /api/update/status` は fetch しないため、
     # これが無いと「更新があります」が誰かの手動確認まで出ない）
     backend.update.start_watching()
+    # 新ファームの機体（起動したときに決めた stage）は、操作を待たずに MCU へ接続しておく
+    # （reset 後の付き直しを待つことがあるので裏で）
+    if backend.stage == "motion":
+        threading.Thread(
+            target=backend.devices.connect_motion_stage,
+            name="connect-motion-stage",
+            daemon=True,
+        ).start()
     yield
     backend.update.stop_watching()
     if backend.advertiser is not None:

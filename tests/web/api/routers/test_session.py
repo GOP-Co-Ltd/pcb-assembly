@@ -48,8 +48,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 
+from pcbasm.hal.fake import FakeAudioPlayer
 from tests.support.polling import before_deadline
-from tests.support.web import register_synthetic, use_motion_machine
+from tests.support.web import (
+    fake_motion_stage,
+    motion_devices,
+    register_synthetic,
+    use_motion_machine,
+)
 from web.api.app import create_app
 from web.api.backend import Backend
 from web.api.control import ClientIdentity
@@ -165,9 +171,9 @@ class TestMachineInfoApi:
     def test_motion_machine_reports_the_motion_stage_without_mainsail(
         self, webui_settings: Env
     ):
-        use_motion_machine(webui_settings.config_dir)
         settings = attrs.evolve(webui_settings, hostname="pnp-01")
-        with TestClient(create_app(settings)) as client:
+        devices = motion_devices(settings, FakeAudioPlayer(), fake_motion_stage())
+        with TestClient(create_app(settings, devices=devices)) as client:
             info = client.get("/api/session/machine-info").json()
 
         assert info["stage"] == "motion"

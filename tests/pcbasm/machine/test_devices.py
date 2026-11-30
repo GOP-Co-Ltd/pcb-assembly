@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any, override
+from typing import Any, NoReturn, override
 
 import httpx
 import pytest
@@ -24,6 +24,7 @@ from pcbasm.hal import (
     FrameHub,
     GamepadState,
     Limits,
+    MotionError,
     ScalarLimits,
     ServoMode,
     Velocity,
@@ -738,6 +739,58 @@ class TestMotionStage:
         devices.close()
 
         assert stage.closed
+
+
+class TestConnectMotionStage:
+    """起動時の接続: 新ファームの機体ならステージを開いておき、開けなくても投げない."""
+
+    def test_opens_the_stage(
+        self, config_path: Path, journal_dir: Path, opened: _OpenedStages
+    ):
+        _use_motion(config_path)
+        devices = Devices(config_path, journal_dir)
+
+        devices.connect_motion_stage()
+
+        assert devices.opened_motion_stage() is opened.stages[0]
+
+    def test_klipper_machine_opens_nothing(
+        self, devices: Devices, opened: _OpenedStages
+    ):
+        devices.connect_motion_stage()
+
+        assert opened.settings == []
+        assert devices.opened_motion_stage() is None
+
+    def test_a_failed_open_is_retried_on_the_next_use(
+        self,
+        config_path: Path,
+        journal_dir: Path,
+        opened: _OpenedStages,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        _use_motion(config_path)
+        devices = Devices(config_path, journal_dir)
+
+        def unplugged(_settings: McuMotionSettings) -> NoReturn:
+            raise MotionError("MCU を開けない")
+
+        monkeypatch.setattr(mcu, "open_motion_stage", unplugged)
+        devices.connect_motion_stage()
+        assert devices.opened_motion_stage() is None
+
+        monkeypatch.setattr(mcu, "open_motion_stage", opened)
+        assert devices.motion_stage() is opened.stages[0]
+
+    def test_a_broken_motion_table_does_not_raise(
+        self, config_path: Path, journal_dir: Path, opened: _OpenedStages
+    ):
+        _break_motion(config_path, klipper=False)
+        devices = Devices(config_path, journal_dir)
+
+        devices.connect_motion_stage()
+
+        assert opened.settings == []
 
 
 class TestMotionEmergencyStop:

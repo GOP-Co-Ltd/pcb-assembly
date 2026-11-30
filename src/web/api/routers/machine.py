@@ -49,8 +49,8 @@ from web.selfupdate.service import restart_scheduled_notice
 
 STATUS_TIMEOUT = 10.0
 
-# 新ファームの機体で、まだステージを開いていないときの status の理由
-MOTION_NOT_OPENED = "まだ接続していません（原点出しなどの操作をすると接続します）"
+# 新ファームの機体で、まだステージを開いていない（起動時の接続の途中か、開けなかった）ときの status の理由
+MOTION_NOT_OPENED = "まだ接続していません（起動時に接続できなかったときは、原点出しなどの操作をすると接続し直します）"
 # 新ファームの機体のファームウェア再起動の応答
 MOTION_RESTARTED = "XYZ の MCU を再起動しました。原点は「未」に戻ったので、原点出しからやり直してください。"
 

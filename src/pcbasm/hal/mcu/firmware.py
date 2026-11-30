@@ -70,7 +70,8 @@
   だけを見る）→ ``hx71x_attach_trigger_analog``
 - **タール:** :class:`~pcbasm.hal.mcu.load_cell.LoadCell` がタール値を変えるたびに ``sos_filter_set_offset_scale`` で
   ``offset = −タール値``、``scale = ±1``（``inverted`` で −1）を送る。設定したばかりの scale は 0 で出力も 0 なので、
-  タールするまでは張らない（張ろうとしたら :class:`LoadCellFault`）
+  タールするまでは張らない。張ろうとしたら、読み始めた直後なら最初のタールを待ち（:meth:`LoadCell.wait_ready`。
+  起動直後の原点出し）、待っても読めなければ :class:`LoadCellFault`
 - **trsync の理由（reason）:**
 
   ====  ==============================================================
@@ -420,7 +421,7 @@ class PnpMotionFirmware:
             contact: ロードセルの接触停止を張る
 
         Raises:
-            LoadCellFault: ``contact`` だが、ロードセルが無いか、タールがまだか、読めない
+            LoadCellFault: ``contact`` だが、ロードセルが無いか、待ってもタールできないか、読めない
         """
         if switch is not None or contact:
             self._arm(switch, contact=contact)
@@ -819,7 +820,7 @@ class PnpMotionFirmware:
         """同じ trsync に 3 軸の stepper と ``velocity_stream`` を登録し、スイッチと接触停止を張る."""
         load_cell = self._load_cell
         load_settings = self._settings.load_cell
-        if contact and (load_cell is None or not load_cell.ready):
+        if contact and (load_cell is None or not load_cell.wait_ready()):
             raise LoadCellFault(
                 "ロードセルが読めないので動かさない（タールがまだか、値が来ていない）"
             )
