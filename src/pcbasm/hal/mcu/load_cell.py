@@ -475,6 +475,25 @@ class LoadCell:
         with self._lock:
             return self._tracker.ready(time.monotonic())
 
+    def wait_ready(self) -> bool:
+        """:attr:`ready` になるまで待つ（読み始めた直後の最初のタールを待つ）.
+
+        待つのは、最初のタールに要るサンプルの時間・古いとみなす時間・読み直しの間隔の和まで
+        （80 SPS で約 1.7 s）.
+
+        Returns:
+            :attr:`ready` になった
+        """
+        timeout = (
+            _INITIAL_TARE_SAMPLES / self._settings.sample_rate
+            + self._tracker.stale_after
+            + _REQUERY_INTERVAL
+        )
+        with self._lock:
+            return self._received.wait_for(
+                lambda: self._tracker.ready(time.monotonic()), timeout
+            )
+
     def released(self, since: float) -> bool:
         """荷重が ``release_force`` を 100 ms 下回り続けた.
 

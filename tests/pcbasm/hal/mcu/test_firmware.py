@@ -448,6 +448,23 @@ class TestContactStop:
             },
         )
 
+    def test_waits_for_the_first_tare_right_after_opening(
+        self, settings: McuMotionSettings
+    ):
+        # 開いた直後（最初のタールの前）に張っても、値が来てタールするのを待って張る（起動直後の原点出し）
+        firmware = open_firmware(_with_led_and_load_cell(settings))
+        try:
+            load_cell = firmware.load_cell
+            assert load_cell is not None
+            assert not load_cell.ready
+
+            firmware.start(contact=True)
+
+            assert load_cell.ready
+            assert firmware.streaming
+        finally:
+            firmware.close()
+
     def test_refuses_to_arm_before_the_tare(
         self, mcu: WireMcu, settings: McuMotionSettings
     ):
