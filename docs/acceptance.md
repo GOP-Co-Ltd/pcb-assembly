@@ -367,11 +367,13 @@
     1. backend を起動し、`klipper_status` を開く
     2. マシン操作パネルを開く
     3. `serial` を Klipper のファームを書いた MCU（または存在しないデバイス）に向けて、操作パネルの Home を押す
+    4. `serial` を戻して backend を再起動（`sudo systemctl restart pcbasm-api`）し、すぐに操作パネルの Home を押す（ロードセルのある機体）
 - 合格条件:
-    - 1: 接続状態と可動域（`[pnp.motion]` の `position_min`〜`position_max`）が出る。G-code の入力欄が出ない
+    - 1: 操作をしなくても接続状態（位置と荷重）と可動域（`[pnp.motion]` の `position_min`〜`position_max`）が出る。「まだ接続していません」と出続けない。G-code の入力欄が出ない
     - 2: Z のボタンは + が上に並ぶ。焦点 Z とキャップ位置へのボタンが出ない。サイドバーに Klipper（Mainsail）へのリンクが出ない
     - 接続の際に、TMC2209 の確認（IFCNT と GCONF の読み戻し）で失敗しない。失敗すると操作がエラーになり、文言に IFCNT が出る
     - 3: 「pnp-motion ファームではありません。`./install.sh firmware pnp-motion` で書き込んでください」か、開けない旨のエラーになり、機械は動かない
+    - 4: 「ロードセルが読めないので動かさない」で止まらず、原点出しが終わる
 
 ### A29 原点出しとパネルの位置操作
 
