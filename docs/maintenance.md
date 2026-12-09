@@ -14,7 +14,8 @@
 - 各サービスは 30 分ごとに `git fetch` だけを行う。更新があると、全ページのトップバーに「ソフトウェア更新あり」のバッジが出る
 - 「更新を確認」は操作権なしで押せる（`git fetch` するだけ）
 - 「更新して再起動」は、その機体の操作権が空いていれば取って進める。ほかの端末が持っていると断られる（423）。取った操作権は更新後の再起動で消える
-- 実行するのは `git fetch` → `merge --ff-only` → `uv sync --locked --inexact` → サービスの再起動の順
+- 実行するのは `git fetch` → `merge --ff-only` → apt パッケージの同期 → `uv sync --locked --inexact` → サービスの再起動の順
+- apt パッケージの同期は、`deploy/packages/` の一覧に揃える（[apt パッケージの同期](#apt-%E3%83%91%E3%83%83%E3%82%B1%E3%83%BC%E3%82%B8%E3%81%AE%E5%90%8C%E6%9C%9F)）
 - 同居機では backend と frontend を両方再起動するので、画面の接続も一度切れる。更新ページの「UI サーバー」と自機のパネルは同じソースを指すので、どちらか片方を押せばよい
 
 更新の前に、両機が同じ版のうちに [バックアップ](#%E3%83%90%E3%83%83%E3%82%AF%E3%82%A2%E3%83%83%E3%83%97%E3%82%92%E5%8F%96%E3%82%8B) を取っておく。
@@ -22,7 +23,8 @@
 ### 更新が止まるとき
 
 - 未コミットの変更、未 push のローカル commit、分岐、detached HEAD のどれかがあれば、何もせずに止まる（作業ツリーは変わらない）
-- `uv sync` か起動前の import の確認が失敗したら、サービスを再起動しない。**自動のロールバックはしない。** [手動ロールバック](#%E6%89%8B%E5%8B%95%E3%83%AD%E3%83%BC%E3%83%AB%E3%83%90%E3%83%83%E3%82%AF) で戻す
+- 同期スクリプトか sudoers が古い機体では、何もせずに止まり、`./install.sh services` の実行を案内する（作業ツリーは変わらない）
+- apt パッケージの同期、`uv sync`、起動前の import の確認のどれかが失敗したら、サービスを再起動しない。**自動のロールバックはしない。** [手動ロールバック](#%E6%89%8B%E5%8B%95%E3%83%AD%E3%83%BC%E3%83%AB%E3%83%90%E3%83%83%E3%82%AF) で戻す
 - Git LFS のファイルは取得しない。要るなら ssh して `git lfs pull` を実行する
 - 更新の後に unit の定義が古いと、画面に警告が出る。自動では設置しないので `./install.sh services <対象>` を手で実行する（[サービスの構成](#%E3%82%B5%E3%83%BC%E3%83%93%E3%82%B9%E3%81%AE%E6%A7%8B%E6%88%90)）
 - シミュレーション起動（`make dev`）では更新できない（更新ページの操作は 403 になる）
@@ -148,7 +150,7 @@ Moonraker の起動が backend より遅れても、backend は最初に使う�
 ### サービスの構成
 
 backend と frontend は別の unit（`pcbasm-api.service` / `pcbasm-ui.service`）で動く。
-`install.sh` の services 段が unit と更新用の sudoers を設置して起動する。`sudo` を付けずに実行する（必要な操作は段の中で `sudo` する）。
+`install.sh` の services 段が unit と、更新用の apt 同期スクリプト（`/usr/local/sbin/pcbasm-packages`）と sudoers を設置して起動する。`sudo` を付けずに実行する（必要な操作は段の中で `sudo` する）。
 
 | ホストの構成                              | コマンド                    |
 | ----------------------------------------- | --------------------------- |
@@ -169,7 +171,7 @@ sudo systemctl restart pcbasm-ui        # 起動・停止・状態は systemctl 
 - 起動順の依存は付けていない。frontend が backend より先に起動してよい（まだ起動していない backend を選んだページが 503 になるだけ）
 - 通知音を使うなら、backend の実行ユーザーから ALSA の出力デバイスを鳴らせることも確かめる
 
-sudoers で許すのは、次の 3 通りの固定の argv だけ。
+sudoers で許すのは、次の 4 通りの固定の argv だけ（`""` は引数なしの呼び出しだけを許す）。
 ワイルドカードを足さない（`sudo` の glob は `/` にも一致するので、`*` を 1 つ入れると任意のコマンドを root で実行できてしまう）。
 sudoers は手で編集せず、`./install.sh services` で作り直す。
 
@@ -177,7 +179,23 @@ sudoers は手で編集せず、`./install.sh services` で作り直す。
 /usr/bin/systemctl restart --no-block pcbasm-api.service
 /usr/bin/systemctl restart --no-block pcbasm-ui.service
 /usr/bin/systemctl restart --no-block pcbasm-api.service pcbasm-ui.service
+/usr/local/sbin/pcbasm-packages ""
 ```
+
+### apt パッケージの同期
+
+apt のパッケージは `deploy/packages/base.txt`（全ホスト）と `deploy/packages/machine.txt`（機体だけ）に 1 行 1 つで書く。
+`install.sh packages` と WebUI からの更新が、どちらも `deploy/packages.sh` でこの一覧に揃える。
+
+- 一覧にあって入っていないものを入れる。差が無ければ apt を呼ばない
+- 前回の一覧から外れたものは `apt-mark auto` に戻して `apt-get autoremove` する。ほかのパッケージが依存していれば残る。autoremove なので、もともと不要になっていた無関係のパッケージ（古いカーネルなど）も一緒に消える
+- 片付けの対象は「前回の一覧に載っていたもの」。導入前から入っていたもの（git など）も、一覧から外せば片付けの対象になる
+- 前回の一覧は `/var/lib/pcbasm/packages` に残る。初めての同期では何も片付けない
+- 機体（`pcbasm-api.service` を設置したホスト）は base と machine、frontend 専用機は base だけを揃える
+
+WebUI からの更新は、services 段が設置した root 所有の複製（`/usr/local/sbin/pcbasm-packages`）を実行する。
+`deploy/packages.sh` 自体を直したときは、各ホストで `./install.sh services` を実行し直して複製を置き直す（一覧は実行のたびに repo から読むので、一覧の変更だけなら要らない）。
+一覧は repo の中にあるので、repo を書き換えられる利用者は、apt のリポジトリにあるパッケージを root で入れ外しできる。
 
 ### frontend だけのホスト
 
