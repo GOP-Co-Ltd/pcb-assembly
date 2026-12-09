@@ -16,7 +16,12 @@ import pytest
 
 from web.selfupdate.repo import git_env
 from web.selfupdate.settings import UpdateSettings
-from web.selfupdate.steps import restart_command, smoke_command, sync_command
+from web.selfupdate.steps import (
+    packages_command,
+    restart_command,
+    smoke_command,
+    sync_command,
+)
 
 
 @pytest.fixture
@@ -96,6 +101,18 @@ class TestRestartCommand:
             "restart",
             "--no-block",
             *units,
+        )
+
+
+class TestPackagesCommand:
+    """Sudoers が引数なしで許す、apt パッケージ同期の argv."""
+
+    def test_matches_the_permitted_invocation(self, settings: UpdateSettings):
+        """引数を 1 つでも足すと sudoers の `""`（引数なし）に一致しない."""
+        assert packages_command(settings) == (
+            settings.sudo_bin,
+            "-n",
+            "/usr/local/sbin/pcbasm-packages",
         )
 
 

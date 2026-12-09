@@ -111,7 +111,7 @@ class TestHostWithoutSystemdUnits:
         assert "再起動は行いません" in restart_notice_of(runner)
 
     def test_smoke_is_skipped_but_recorded(self, tmp_path: Path):
-        """手順の並びは変えない（画面が 5 段のまま読める）."""
+        """手順の並びは変えない（画面が 6 段のまま読める）。パッケージ同期も同じく省く."""
         sandbox = make_update_sandbox(tmp_path / "bare", active=())
         sandbox.push()
         runner = UpdateRunner(sandbox.settings)
@@ -123,11 +123,13 @@ class TestHostWithoutSystemdUnits:
             UpdateStep.PREFLIGHT,
             UpdateStep.FETCH,
             UpdateStep.MERGE,
+            UpdateStep.PACKAGES,
             UpdateStep.SYNC,
             UpdateStep.SMOKE,
         ]
         assert all(record.ok for record in report.steps)
         assert not [line for line in sandbox.calls() if "--no-sync" in line]
+        assert not [line for line in sandbox.calls() if "pcbasm-packages" in line]
 
 
 class TestWrappedSudoListing:

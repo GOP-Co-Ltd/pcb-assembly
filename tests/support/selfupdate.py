@@ -214,14 +214,19 @@ def write_sudo_stub(
     permitted: bool = True,
     wrap: bool = False,
     restart_exit_code: int = 0,
+    packages_listed: bool = True,
+    packages_exit_code: int = 0,
 ) -> str:
     """`sudo` のスタブ.
 
-    2 通りの呼ばれ方をする:
+    3 通りの呼ばれ方をする:
 
-    - `sudo -n -l`（`restart_permitted` の下見）: 許可済みの listing を stdout に出す。
+    - `sudo -n -l`（`restart_permitted` / `packages_permitted` の下見）: 許可済みの listing を stdout に出す。
       `permitted=False` なら sudoers 未設置と同じく非 0 で終わる
     - `sudo -n <systemctl> restart --no-block <units>`（実際の再起動）: 引数をログへ追記し、`restart_exit_code` で終わる
+    - `sudo -n <packages_bin>`（apt パッケージの同期）: 引数をログへ追記し、`packages_exit_code` で終わる。
+      `packages_bin` は既定値のまま実在しないパスを使う（スタブは実行しない。テスト名を含む
+      `tmp_path` に置くと、`restart_calls` がテスト名の "restart" を拾ってしまう）
 
     実 `sudo -l` は tty が無いと 80 桁で折り返す（許可行は 84〜102 文字）ので、`wrap=True` でその挙動を再現する。
     スタブが実物より甘いと「実装の仮定をミラーしたテスト」になる。
@@ -233,11 +238,15 @@ def write_sudo_stub(
         permitted: `-l` の下見を成功させるか
         wrap: listing を実 sudo と同じように折り返すか
         restart_exit_code: 実際の再起動呼び出しの終了コード（非 0 = sudo が拒否）
+        packages_listed: listing に apt パッケージ同期の許可を載せるか
+            （False で、パッケージ同期を足す前の sudoers を持つ機体を再現する）
+        packages_exit_code: apt パッケージ同期の呼び出しの終了コード
 
     Returns:
         書き出した実行ファイルの絶対パス
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    packages_bin = attrs.fields(UpdateSettings).packages_bin.default
     commands = [
         f"{systemctl_bin} restart --no-block {units}"
         for units in (
@@ -246,6 +255,8 @@ def write_sudo_stub(
             f"{UNIT_NAMES['api']} {UNIT_NAMES['ui']}",
         )
     ]
+    if packages_listed:
+        commands.append(f'{packages_bin} ""')
     body = "".join(f"    (root : root) NOPASSWD: {command}\n" for command in commands)
     if wrap:
         body = _wrapped(commands)
@@ -258,6 +269,7 @@ def write_sudo_stub(
         f"    exit {0 if permitted else 1}\n"
         "  fi\n"
         "done\n"
+        f'if [ "$2" = "{packages_bin}" ]; then exit {packages_exit_code}; fi\n'
         f"exit {restart_exit_code}\n"
     )
     path.chmod(0o755)

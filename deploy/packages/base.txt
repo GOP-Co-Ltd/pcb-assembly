@@ -1,0 +1,6 @@
+# 全ホスト（機体と frontend 専用機）に入れる apt のパッケージ。1 行 1 つ、# 以降はコメント。
+# 足したものは自己更新でも入り、外したものは自己更新で apt-mark auto → autoremove される（deploy/packages.sh）
+curl
+make
+git
+git-lfs

@@ -9,12 +9,12 @@ DEPLOY_DIR="${PROJECT_ROOT}/deploy"
 UV_VERSION="0.12.5"
 MACHINE_STAGES=(preflight packages python klipper hardware firmware machine services)
 UI_ONLY_STAGES=(preflight packages python services)
-BASE_PACKAGES=(curl make git git-lfs)
-MACHINE_PACKAGES=(alsa-utils v4l-utils kicad python3-picamera2 python3-evdev)
 # 以下はテスト用の継ぎ目。既定値は実機のもの
 SUDO="${SUDO:-sudo}"
 SYSTEMD_UNIT_DIR="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
 SUDOERS_DIR="${SUDOERS_DIR:-/etc/sudoers.d}"
+# 自己更新が sudo で実行する apt の同期スクリプトの置き場所（deploy/sudoers の許可と対）
+HELPER_DIR="${HELPER_DIR:-/usr/local/sbin}"
 VISUDO="${VISUDO:-/usr/sbin/visudo}"
 SERIAL_BY_ID_DIR="${SERIAL_BY_ID_DIR:-/dev/serial/by-id}"
 UI_ONLY=false
@@ -31,7 +31,7 @@ Usage: $(basename "$0") [--ui-only] [<段> [引数]]
 
 段
   preflight          Debian 13 (trixie) aarch64、ホスト名、clone の位置を確かめる
-  packages           apt のパッケージと Git LFS の実体
+  packages           apt のパッケージ（deploy/packages/ の一覧に揃える）と Git LFS の実体
   python             版を固定した uv と venv（無ければ make setup、あれば uv sync で同期だけ）
   klipper            KIAUH で Klipper を入れ（導入済みなら飛ばす）、独自 kinematics を symlink する
   hardware           boot overlay（カメラ・スピーカー）（deploy/hardware.sh）
@@ -39,7 +39,8 @@ Usage: $(basename "$0") [--ui-only] [<段> [引数]]
                      種類は klipper（はんだ塗布機）か pnp-motion（部品実装機）。省くと選ぶ（スキップもできる）
   machine            deploy/templates/ から config/machine.toml と printer.cfg を置く
   services [対象] [restart]
-                     systemd unit（api / ui / all。既定 all）と更新用 sudoers を設置して起動する。
+                     systemd unit（api / ui / all。既定 all）と、更新用の apt 同期スクリプト・sudoers を
+                     設置して起動する。
                      unit が変わらなければ再起動しない。restart を付けると変わらなくても再起動する
   render <対象>      api / ui の unit、または sudoers を標準出力に描く（systemd に触らない）
 EOF
@@ -93,11 +94,11 @@ stage_preflight() {
 
 # --- packages ---
 
+# --ui-only でも、backend の unit がある同居機では machine のまま（base に縮めると機体のパッケージを片付けてしまう）
 stage_packages() {
-    local -a packages=("${BASE_PACKAGES[@]}")
-    [ "${UI_ONLY}" = true ] || packages+=("${MACHINE_PACKAGES[@]}")
-    ${SUDO} apt-get update
-    ${SUDO} apt-get install -y "${packages[@]}"
+    local profile=machine
+    [ "${UI_ONLY}" = false ] || [ -f "${SYSTEMD_UNIT_DIR}/pcbasm-api.service" ] || profile=base
+    ${SUDO} "${DEPLOY_DIR}/packages.sh" "${profile}" "${DEPLOY_DIR}/packages"
     # LFS 無しで clone したときにポインタのまま残ったファイルを実体に置き換える
     git lfs install
     git -C "${PROJECT_ROOT}" lfs pull
@@ -261,6 +262,13 @@ render_unit() {
         "TARGET=${target}"
 }
 
+# 自己更新はこの複製を引数なしで実行する。repo の packages.sh を sudo で実行させると、
+# repo を書き換えられる利用者が root を取れるので、root 所有の複製に profile と一覧の場所を埋め込む。
+# 一覧は repo から読むので、その利用者は apt のリポジトリにあるパッケージを入れ外しできる（それ以上の権限は渡さない）
+render_packages_helper() {
+    fill "${DEPLOY_DIR}/packages.sh" "PROFILE=$1" "LISTS_DIR=${DEPLOY_DIR}/packages"
+}
+
 render_sudoers() {
     fill "${DEPLOY_DIR}/sudoers" "USER=$(id -un)"
 }
@@ -293,7 +301,22 @@ install_unit() {
     echo "${name} を設置して起動しました。"
 }
 
-# 許すのは systemctl restart --no-block の固定 argv 3 通りだけ。壊れた sudoers は sudo 全体を止めるので、
+# profile は対象ではなく設置済みの unit で決める。同居機で services ui だけを再実行したときに
+# base へ縮めると、次の自己更新が機体のパッケージを片付けてしまう
+install_packages_helper() {
+    local profile=base path="${HELPER_DIR}/pcbasm-packages" tmp
+    [ ! -f "${SYSTEMD_UNIT_DIR}/pcbasm-api.service" ] || profile=machine
+    tmp="$(mktemp)"
+    render_packages_helper "${profile}" >"${tmp}"
+    ${SUDO} install -m 0755 "${tmp}" "${path}" || {
+        rm -f "${tmp}"
+        return 1
+    }
+    rm -f "${tmp}"
+    echo "${path} を設置しました（${profile}）。"
+}
+
+# 許すのは systemctl restart --no-block の固定 argv 3 通りと、引数なしの apt 同期だけ。壊れた sudoers は sudo 全体を止めるので、
 # visudo の検査を通るまで設置先に触らない
 install_sudoers() {
     local path="${SUDOERS_DIR}/pcbasm-update" tmp units
@@ -321,6 +344,8 @@ install_sudoers() {
         ${SUDO} -n -l /usr/bin/systemctl restart --no-block ${units} >/dev/null 2>&1 ||
             echo "警告: '/usr/bin/systemctl restart --no-block ${units}' が許可されていません。" >&2
     done
+    ${SUDO} -n -l /usr/local/sbin/pcbasm-packages >/dev/null 2>&1 ||
+        echo "警告: '/usr/local/sbin/pcbasm-packages' が許可されていません。" >&2
 }
 
 stage_services() {
@@ -343,6 +368,7 @@ stage_services() {
     for target in ${targets}; do
         install_unit "${target}" "${restart}"
     done
+    install_packages_helper
     install_sudoers
 }
 

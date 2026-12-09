@@ -30,7 +30,7 @@ from web.contract.update import (
 )
 from web.selfupdate.service import CANONICAL_ORDER, UNIT_NAMES
 from web.selfupdate.settings import UpdateSettings
-from web.selfupdate.steps import restart_command
+from web.selfupdate.steps import packages_command, restart_command
 from web.ui.app import create_app as create_frontend_app
 
 # 応答の欄（旧版の update.js / bulk.js が読む）。足すのも消すのもスタックの外で行う
@@ -170,6 +170,23 @@ class TestServiceRestart:
             argv = restart_command(settings, variant)
             assert argv[:2] == ("/usr/bin/sudo", "-n")
             assert " ".join(argv[2:]) in allowed
+
+    def test_package_sync_argv_is_allowed_without_arguments(self):
+        """`""` は引数なしの呼び出しだけを許す（省くと任意の引数を許してしまう）."""
+        defaults = attrs.fields(UpdateSettings)
+        settings = UpdateSettings(sudo_bin=defaults.sudo_bin.default)
+        sudoers = subprocess.run(
+            [str(INSTALL), "render", "sudoers"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout
+
+        argv = packages_command(settings)
+
+        assert argv[:2] == ("/usr/bin/sudo", "-n")
+        assert f'{argv[2]} ""' in sudoers
 
 
 class TestBackendEndpoints:

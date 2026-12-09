@@ -32,16 +32,18 @@ def _default_uv_bin() -> str:
 
 @attrs.frozen
 class UpdateSettings:
-    """`git pull` → `uv sync` → サービス再起動に必要な設定一式."""
+    """`git pull` → apt の同期 → `uv sync` → サービス再起動に必要な設定一式."""
 
     repo_root: Path = PROJECT_ROOT
     # report と単一実行ロックの置き場所（プロセスを跨ぐ唯一の状態）
     state_dir: Path = PROJECT_ROOT / "data" / "selfupdate"
     git_bin: str = attrs.field(factory=_default_git_bin)
     uv_bin: str = attrs.field(factory=_default_uv_bin)
-    # sudoers で argv を固定するので、この 2 つは実機の絶対パスから動かさない
+    # sudoers で argv を固定するので、この 3 つは実機の絶対パスから動かさない
     systemctl_bin: str = "/usr/bin/systemctl"
     sudo_bin: str = "/usr/bin/sudo"
+    # apt のパッケージを一覧に揃える root 所有のスクリプト（install.sh services が設置する）
+    packages_bin: str = "/usr/local/sbin/pcbasm-packages"
     # 設置済み unit の置き場所（読み取り専用。書き込みは install.sh services が行う）
     unit_dir: Path = Path("/etc/systemd/system")
     # 素の `uv sync` は (a) 指定しなかった dependency group を削除し（機体ごとに
@@ -61,6 +63,8 @@ class UpdateSettings:
     # 画面から押す「更新を確認」の fetch。認可なしで呼べるので短く制限する
     # （同期ハンドラなのでスレッドプールを長時間占有させない）
     check_fetch_timeout: float = 20.0
+    # apt-get update と、kicad のような大きなパッケージの導入を含む
+    packages_timeout: float = 1800.0
     sync_timeout: float = 900.0
     smoke_timeout: float = 180.0
     systemctl_timeout: float = 30.0

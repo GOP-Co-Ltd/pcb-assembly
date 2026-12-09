@@ -3,7 +3,8 @@
 unit と sudoers は、設置済みの機体と 1 文字も違わない内容を描く（違えば自己更新が drift を警告する）。
 どの段も再実行して同じ状態に落ち着く。
 
-実機の systemd・sudoers・Klipper には触れない。設置先は継ぎ目の env（SYSTEMD_UNIT_DIR、SUDOERS_DIR、SUDO、VISUDO、SERIAL_BY_ID_DIR）と HOME で一時ディレクトリへ向け、systemctl は PATH 先頭のスタブが受ける。
+実機の systemd・sudoers・apt・Klipper には触れない。設置先は継ぎ目の env（SYSTEMD_UNIT_DIR、SUDOERS_DIR、HELPER_DIR、SUDO、VISUDO、SERIAL_BY_ID_DIR）と HOME で一時ディレクトリへ向け、systemctl は PATH 先頭のスタブが受ける。
+`deploy/packages.sh` の apt-get・apt-mark・dpkg・dpkg-query と同期の記録は、継ぎ目の env（APT_GET、APT_MARK、DPKG、DPKG_QUERY、PACKAGES_STATE）でスタブと一時ファイルへ向ける。
 """
 
 import grp
@@ -22,6 +23,12 @@ from web.selfupdate.settings import UpdateSettings
 
 INSTALL = PROJECT_ROOT / "install.sh"
 FIRMWARE = PROJECT_ROOT / "deploy" / "firmware.sh"
+PACKAGES = PROJECT_ROOT / "deploy" / "packages.sh"
+PACKAGE_LISTS = PROJECT_ROOT / "deploy" / "packages"
+APT_OPTIONS = (
+    "-o DPkg::Lock::Timeout=300"
+    " -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+)
 TEMPLATES = PROJECT_ROOT / "deploy" / "templates"
 
 UNIT = """\
@@ -52,16 +59,18 @@ WantedBy=multi-user.target
 
 DESCRIPTIONS = {"api": "PCB Assembly backend WebAPI", "ui": "PCB Assembly UI frontend"}
 
-# 自己更新が sudo -n で呼ぶ argv（web.selfupdate.steps.restart_command）。順序も契約
+# 自己更新が sudo -n で呼ぶ argv（web.selfupdate.steps の restart_command と packages_command）。順序も契約
 SUDOERS = """\
-# WebUI からのソフトウェア更新が使う唯一の特権操作。
+# WebUI からのソフトウェア更新が使う特権操作（サービスの再起動と apt パッケージの同期）。
 # install.sh services が deploy/sudoers から生成する（手で編集しない）。
 # 引数まで固定した argv だけを許可し、ワイルドカードは 1 文字も置かない。
 Cmnd_Alias PCBASM_UPDATE_RESTART = \\
     /usr/bin/systemctl restart --no-block pcbasm-api.service, \\
     /usr/bin/systemctl restart --no-block pcbasm-ui.service, \\
     /usr/bin/systemctl restart --no-block pcbasm-api.service pcbasm-ui.service
-{user} ALL=(root:root) NOPASSWD: PCBASM_UPDATE_RESTART
+# "" は引数なしの呼び出しだけを許す（省くと任意の引数を許す）
+Cmnd_Alias PCBASM_UPDATE_PACKAGES = /usr/local/sbin/pcbasm-packages ""
+{user} ALL=(root:root) NOPASSWD: PCBASM_UPDATE_RESTART, PCBASM_UPDATE_PACKAGES
 """
 
 
@@ -79,6 +88,26 @@ def expected_unit(target: str) -> str:
         make=make,
         target=target,
     )
+
+
+def expected_helper(profile: str) -> str:
+    """Services 段が設置する同期スクリプト（profile と一覧の場所を埋め込んだ複製）."""
+    return (
+        PACKAGES.read_text()
+        .replace("@PROFILE@", profile)
+        .replace("@LISTS_DIR@", str(PACKAGE_LISTS))
+    )
+
+
+def package_list(*names: str) -> list[str]:
+    """`deploy/packages/<name>.txt` に並ぶパッケージ名（コメントと空行を除く）."""
+    packages: list[str] = []
+    for name in names:
+        for line in (PACKAGE_LISTS / f"{name}.txt").read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if line:
+                packages.append(line)
+    return packages
 
 
 def run(
@@ -116,6 +145,10 @@ class Host:
         return self.root / "sudoers.d"
 
     @property
+    def helpers(self) -> Path:
+        return self.root / "sbin"
+
+    @property
     def log(self) -> Path:
         return self.root / "systemctl.log"
 
@@ -129,12 +162,14 @@ class Host:
         visudo = write_script(bin_dir / "visudo", f"exit {0 if visudo_ok else 1}\n")
         self.units.mkdir(exist_ok=True)
         self.sudoers.mkdir(exist_ok=True)
+        self.helpers.mkdir(exist_ok=True)
         return {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "SUDO": str(sudo),
             "VISUDO": str(visudo),
             "SYSTEMD_UNIT_DIR": str(self.units),
             "SUDOERS_DIR": str(self.sudoers),
+            "HELPER_DIR": str(self.helpers),
         }
 
     def calls(self) -> list[str]:
@@ -143,7 +178,7 @@ class Host:
     def files(self) -> dict[str, str]:
         return {
             path.name: path.read_text()
-            for directory in (self.units, self.sudoers)
+            for directory in (self.units, self.sudoers, self.helpers)
             for path in sorted(directory.iterdir())
         }
 
@@ -179,7 +214,7 @@ class TestRender:
 
 
 class TestServices:
-    """`install.sh services`: unit と sudoers を設置して起動する."""
+    """`install.sh services`: unit・同期スクリプト・sudoers を設置して起動する."""
 
     def test_installs_both_units_and_the_sudoers(self, host: Host):
         result = run(INSTALL, "services", env=host.env())
@@ -189,9 +224,11 @@ class TestServices:
             "pcbasm-api.service": expected_unit("api"),
             "pcbasm-ui.service": expected_unit("ui"),
             "pcbasm-update": SUDOERS.format(user=pwd.getpwuid(os.getuid()).pw_name),
+            "pcbasm-packages": expected_helper("machine"),
         }
         assert (host.units / "pcbasm-api.service").stat().st_mode & 0o777 == 0o644
         assert (host.sudoers / "pcbasm-update").stat().st_mode & 0o777 == 0o440
+        assert (host.helpers / "pcbasm-packages").stat().st_mode & 0o777 == 0o755
         assert host.calls() == [
             "daemon-reload",
             "enable pcbasm-api.service",
@@ -262,7 +299,26 @@ class TestServices:
         result = run(INSTALL, "--ui-only", "services", env=host.env())
 
         assert result.returncode == 0, result.stderr
-        assert sorted(host.files()) == ["pcbasm-ui.service", "pcbasm-update"]
+        assert sorted(host.files()) == [
+            "pcbasm-packages",
+            "pcbasm-ui.service",
+            "pcbasm-update",
+        ]
+
+    def test_frontend_only_host_syncs_only_the_base_packages(self, host: Host):
+        """Frontend 専用機に kicad や picamera2 を入れない."""
+        run(INSTALL, "services", "ui", env=host.env())
+
+        assert host.files()["pcbasm-packages"] == expected_helper("base")
+
+    def test_rerunning_the_frontend_keeps_the_machine_packages(self, host: Host):
+        """同居機で `services ui` だけを再実行しても、機体のパッケージを片付け対象にしない."""
+        env = host.env()
+        run(INSTALL, "services", env=env)
+
+        run(INSTALL, "services", "ui", "restart", env=env)
+
+        assert host.files()["pcbasm-packages"] == expected_helper("machine")
 
     def test_sudoers_rejected_by_visudo_is_not_installed(self, host: Host):
         """壊れた sudoers は sudo 全体を止め、復旧の手段まで失う."""
@@ -277,6 +333,220 @@ class TestServices:
         assert result.returncode != 0
         assert host.files() == {}
         assert host.calls() == []
+
+
+@attrs.frozen
+class AptHost:
+    """Apt を一時ディレクトリのスタブへ向けたホスト（呼び出しは log に残る）.
+
+    dpkg-query は `installed` に並ぶパッケージだけを導入済みと答える。
+    """
+
+    root: Path
+
+    @property
+    def log(self) -> Path:
+        return self.root / "apt.log"
+
+    @property
+    def state(self) -> Path:
+        return self.root / "var" / "pcbasm" / "packages"
+
+    def env(self, installed: list[str], *, fail_on: str = "never") -> dict[str, str]:
+        bin_dir = self.root / "bin"
+        listing = self.root / "installed"
+        listing.write_text("".join(f"{name}\n" for name in installed))
+        apt_get = write_script(
+            bin_dir / "apt-get",
+            f'echo "apt-get $*" >> "{self.log}"\n'
+            f'case " $* " in *" {fail_on} "*) exit 100 ;; esac\n',
+        )
+        apt_mark = write_script(
+            bin_dir / "apt-mark", f'echo "apt-mark $*" >> "{self.log}"\n'
+        )
+        dpkg = write_script(bin_dir / "dpkg", f'echo "dpkg $*" >> "{self.log}"\n')
+        dpkg_query = write_script(
+            bin_dir / "dpkg-query",
+            f'if grep -qx "${{@: -1}}" "{listing}"; then printf installed; '
+            "else exit 1; fi\n",
+        )
+        return {
+            "APT_GET": str(apt_get),
+            "APT_MARK": str(apt_mark),
+            "DPKG": str(dpkg),
+            "DPKG_QUERY": str(dpkg_query),
+            "PACKAGES_STATE": str(self.state),
+        }
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def recorded(self) -> list[str]:
+        return self.state.read_text().splitlines()
+
+
+@pytest.fixture
+def apt_host(tmp_path: Path) -> AptHost:
+    return AptHost(tmp_path)
+
+
+class TestPackages:
+    """`deploy/packages.sh`: apt のパッケージを `deploy/packages/` の一覧に揃える.
+
+    install.sh の packages 段と、自己更新（services 段が設置した root 所有の複製）が使う。
+    """
+
+    def test_missing_package_is_installed(self, apt_host: AptHost):
+        """一覧に足したパッケージは、導入済みの機体にも入る（今回の evdev の事故）.
+
+        導入済みのものは apt-get install に渡さない（upgrade させない）。
+        """
+        wanted = package_list("base", "machine")
+        env = apt_host.env(wanted[:-1])
+
+        result = run(PACKAGES, "machine", str(PACKAGE_LISTS), env=env)
+
+        assert result.returncode == 0, result.stderr
+        assert apt_host.calls() == [
+            "dpkg --configure -a",
+            f"apt-get {APT_OPTIONS} update",
+            f"apt-get {APT_OPTIONS} install -y {wanted[-1]}",
+        ]
+        assert apt_host.recorded() == wanted
+
+    def test_up_to_date_host_does_not_call_apt(self, apt_host: AptHost):
+        """差が無ければ apt-get update もしない（通常の更新を遅くしない）."""
+        wanted = package_list("base", "machine")
+        env = apt_host.env(wanted)
+
+        for _ in range(2):
+            result = run(PACKAGES, "machine", str(PACKAGE_LISTS), env=env)
+            assert result.returncode == 0, result.stderr
+
+        assert apt_host.calls() == []
+        assert apt_host.recorded() == wanted
+
+    def test_base_profile_leaves_out_the_machine_packages(self, apt_host: AptHost):
+        env = apt_host.env([])
+
+        result = run(PACKAGES, "base", str(PACKAGE_LISTS), env=env)
+
+        assert result.returncode == 0, result.stderr
+        assert apt_host.calls()[-1] == (
+            f"apt-get {APT_OPTIONS} install -y {' '.join(package_list('base'))}"
+        )
+
+    def test_dropped_package_is_autoremoved(self, apt_host: AptHost, tmp_path: Path):
+        """一覧から外したものは auto に戻し、他から依存されていなければ autoremove で消える."""
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        (lists / "base.txt").write_text("# 共通\ngit\n")
+        (lists / "machine.txt").write_text("kicad\n")
+        apt_host.state.parent.mkdir(parents=True)
+        apt_host.state.write_text("git\nkicad\nold-tool\ngone-tool\n")
+        env = apt_host.env(["git", "kicad", "old-tool", "unrelated"])
+
+        result = run(PACKAGES, "machine", str(lists), env=env)
+
+        assert result.returncode == 0, result.stderr
+        # gone-tool は手で消されていて、unrelated は pcbasm が入れたものではない
+        assert apt_host.calls() == [
+            "dpkg --configure -a",
+            "apt-mark auto old-tool",
+            "apt-mark manual git kicad",
+            f"apt-get {APT_OPTIONS} autoremove -y",
+        ]
+        assert apt_host.recorded() == ["git", "kicad"]
+
+    @pytest.mark.parametrize("name", ["./evil.deb", "kicad=9.0", "-oAPT::x=y", "Git"])
+    def test_rejects_what_is_not_a_package_name(
+        self, apt_host: AptHost, tmp_path: Path, name: str
+    ):
+        """Root で動くので、.deb のパスや版指定・オプションを apt-get へ渡さない."""
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        (lists / "base.txt").write_text(f"git\n{name}\n")
+        env = apt_host.env([])
+
+        result = run(PACKAGES, "base", str(lists), env=env)
+
+        assert result.returncode != 0
+        assert f"{lists / 'base.txt'}:2" in result.stderr
+        assert apt_host.calls() == []
+        assert not apt_host.state.exists()
+
+    def test_does_not_read_through_a_symlink(self, apt_host: AptHost, tmp_path: Path):
+        """一覧は利用者が書ける repo にある。root で読むので、差し替えた先の中身を出力に漏らさない."""
+        secret = tmp_path / "secret"
+        secret.write_text("root:SECRETHASH:20000::\n")
+        lists = tmp_path / "lists"
+        lists.mkdir()
+        (lists / "base.txt").symlink_to(secret)
+        env = apt_host.env([])
+
+        result = run(PACKAGES, "base", str(lists), env=env)
+
+        assert result.returncode != 0
+        assert "SECRETHASH" not in result.stdout + result.stderr
+        assert apt_host.calls() == []
+
+    def test_failed_install_keeps_the_previous_record(self, apt_host: AptHost):
+        """記録を進めないので、次の実行で入れ直し、片付けの対象も失わない."""
+        apt_host.state.parent.mkdir(parents=True)
+        apt_host.state.write_text("git\nold-tool\n")
+        env = apt_host.env([], fail_on="install")
+
+        result = run(PACKAGES, "machine", str(PACKAGE_LISTS), env=env)
+
+        assert result.returncode != 0
+        assert apt_host.recorded() == ["git", "old-tool"]
+
+    def test_unrendered_copy_refuses_to_run(self, apt_host: AptHost):
+        """Profile を埋め込む前の雛形を引数なしで実行しても、何も入れない."""
+        result = run(PACKAGES, env=apt_host.env([]))
+
+        assert result.returncode != 0
+        assert apt_host.calls() == []
+
+
+class TestPackagesStage:
+    """`install.sh packages`: profile を選んで deploy/packages.sh を sudo で実行する."""
+
+    @pytest.mark.parametrize(
+        ("options", "api_unit", "profile"),
+        [
+            ((), False, "machine"),
+            (("--ui-only",), False, "base"),
+            # 同居機で --ui-only を流しても、機体のパッケージを片付け対象にしない
+            (("--ui-only",), True, "machine"),
+        ],
+    )
+    def test_passes_the_host_profile(
+        self, tmp_path: Path, options: tuple[str, ...], api_unit: bool, profile: str
+    ):
+        log = tmp_path / "sudo.log"
+        bin_dir = tmp_path / "bin"
+        sudo = write_script(bin_dir / "sudo", f'echo "$*" >> "{log}"\n')
+        write_script(bin_dir / "git", "exit 0\n")
+        units = tmp_path / "systemd"
+        units.mkdir()
+        if api_unit:
+            (units / "pcbasm-api.service").write_text("[Service]\n")
+
+        result = run(
+            INSTALL,
+            *options,
+            "packages",
+            env={
+                "HOME": str(tmp_path),
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "SUDO": str(sudo),
+                "SYSTEMD_UNIT_DIR": str(units),
+            },
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert log.read_text().splitlines() == [f"{PACKAGES} {profile} {PACKAGE_LISTS}"]
 
 
 class TestPython:
