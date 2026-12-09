@@ -1,6 +1,7 @@
 """Systemd unit の観測と再起動の予約.
 
-特権を使うのは `sudo -n <systemctl> restart --no-block <units>` の 1 経路だけ。
+特権を使うのは `sudo -n <systemctl> restart --no-block <units>` と、apt の同期
+`sudo -n <packages_bin>`（`runner` が実行する）の 2 経路だけ。
 `systemctl is-active` は非特権で読めるので sudoers に入れない（`sudo systemctl status`
 はページャ経由で root シェルを取られる）。
 """
@@ -12,7 +13,7 @@ import signal
 import time
 
 from web.selfupdate.settings import UpdateSettings
-from web.selfupdate.steps import restart_command, run_command
+from web.selfupdate.steps import packages_command, restart_command, run_command
 
 # キー → フル unit 名。sudoers の argv と直結するので、外へ出す値は常にフル unit 名
 UNIT_NAMES: dict[str, str] = {
@@ -77,17 +78,10 @@ def _unwrapped(text: str) -> str:
 
 
 def restart_permitted(settings: UpdateSettings, units: tuple[str, ...]) -> str | None:
-    """その argv を非対話 sudo で実行できるか下見する（失敗理由を返す）.
+    """再起動の argv を非対話 sudo で実行できるか下見する（失敗理由を返す）.
 
     実際に再起動する前に確かめるのは、sudoers 未設置の機体で「git だけ進んで
     再起動できない」状態を作らないため（実行順序 1）。
-
-    折り返し対策を二重にかけるのは、どちらの対策も単独では不十分なため。
-    `COLUMNS` は sudo が tty を持たないときだけ参照する env フォールバックなので、
-    本番（unit から起動された非対話プロセス）では有効だが、tty のある手元実行では
-    実端末幅で折り返される。その折り返しを畳むのが `_unwrapped` の役目で、こちらは
-    sudo の折り返し方に依存しない。片方だけでは、正しく設置した機体でも照合に
-    失敗し、誤って「許可されていません」と返す経路が残る。
 
     Args:
         settings: バイナリのパスを持つ設定
@@ -98,6 +92,50 @@ def restart_permitted(settings: UpdateSettings, units: tuple[str, ...]) -> str |
     """
     if not units:
         return None
+    return _sudo_permitted(
+        settings, units, " ".join(restart_command(settings, units)[2:])
+    )
+
+
+def packages_permitted(settings: UpdateSettings, units: tuple[str, ...]) -> str | None:
+    """Apt の同期を非対話 sudo で実行できるか下見する（失敗理由を返す）.
+
+    同期スクリプトと許可を足す前の機体で、「git だけ進んで、新しいパッケージが無いまま
+    再起動する」状態を作らないため（実行順序 1）。sudoers の `""`（引数なし）が
+    `sudo -l` でどう表示されても判定が揺れないよう、スクリプトのパスで照合する。
+
+    Args:
+        settings: バイナリのパスを持つ設定
+        units: 再起動予定のフル unit 名（空なら systemd で動かしていないので同期しない）
+
+    Returns:
+        許可されていれば None、そうでなければ理由
+    """
+    if not units:
+        return None
+    return _sudo_permitted(settings, units, packages_command(settings)[2])
+
+
+def _sudo_permitted(
+    settings: UpdateSettings, units: tuple[str, ...], permitted: str
+) -> str | None:
+    """`sudo -n -l` の一覧に `permitted` が載っているか（失敗理由を返す）.
+
+    折り返し対策を二重にかけるのは、どちらの対策も単独では不十分なため。
+    `COLUMNS` は sudo が tty を持たないときだけ参照する env フォールバックなので、
+    本番（unit から起動された非対話プロセス）では有効だが、tty のある手元実行では
+    実端末幅で折り返される。その折り返しを畳むのが `_unwrapped` の役目で、こちらは
+    sudo の折り返し方に依存しない。片方だけでは、正しく設置した機体でも照合に
+    失敗し、誤って「許可されていません」と返す経路が残る。
+
+    Args:
+        settings: バイナリのパスを持つ設定
+        units: 再起動予定のフル unit 名（設置し直すコマンドの案内に使う）
+        permitted: 一覧に載っているべきコマンド（`sudo -n` の後ろ）
+
+    Returns:
+        許可されていれば None、そうでなければ理由
+    """
     listing = run_command(
         (settings.sudo_bin, "-n", "-l"),
         env=os.environ | {"COLUMNS": "1000"},
@@ -109,7 +147,6 @@ def restart_permitted(settings: UpdateSettings, units: tuple[str, ...]) -> str |
     )
     if not listing.ok:
         return f"非対話 sudo の許可を確認できませんでした。{hint}"
-    permitted = " ".join(restart_command(settings, units)[2:])
     if _unwrapped(permitted) not in _unwrapped(listing.output):
         return f"'{permitted}' が sudoers で許可されていません。{hint}"
     return None

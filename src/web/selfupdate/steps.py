@@ -1,8 +1,8 @@
 """外部コマンドの argv 組み立てと、その実行（ハング対策込み）.
 
 argv を組む関数は純関数で、`git` / `uv` / `systemctl` / `sudo` を一切呼ばない。
-`restart_command` の出力は `/etc/sudoers.d/pcbasm-update` が許す argv と 1 文字でも
-違えば実機で `sudo: a password is required` になるため、`deploy/sudoers`
+`restart_command` と `packages_command` の出力は `/etc/sudoers.d/pcbasm-update` が許す
+argv と 1 文字でも違えば実機で `sudo: a password is required` になるため、`deploy/sudoers`
 と対で維持する（unit の並びも契約）。
 
 `run_command` をこのモジュールに置くのは、外部コマンドを「組み立てる」場所と
@@ -85,6 +85,20 @@ def restart_command(settings: UpdateSettings, units: Sequence[str]) -> tuple[str
         "--no-block",
         *units,
     )
+
+
+def packages_command(settings: UpdateSettings) -> tuple[str, ...]:
+    """Apt のパッケージを一覧に揃える argv（sudoers が許す、引数なしの固定 argv）.
+
+    Profile と一覧の場所は、install.sh services が設置した複製に埋め込まれている。
+
+    Args:
+        settings: バイナリのパスを持つ設定
+
+    Returns:
+        `sudo -n <packages_bin>`
+    """
+    return (settings.sudo_bin, "-n", settings.packages_bin)
 
 
 @attrs.frozen

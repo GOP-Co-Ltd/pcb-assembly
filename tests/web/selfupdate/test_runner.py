@@ -4,16 +4,17 @@
 
 ```
 0 単一実行ロック（flock: state_dir/update.lock）
-1 restart_permitted()
+1 restart_permitted() / packages_permitted()
 2 fetch → fast_forward_blocker → 中断 or 継続
 3 merge --ff-only          （失敗 → 中断）
-4 uv sync --locked --inexact（失敗 → 再起動しない）
-5 import smoke              （失敗 → 再起動しない）
-6 report を JSON へ永続化
-7 schedule_restart(active_units(), delay=1.0)
+4 apt パッケージの同期      （失敗 → 再起動しない）
+5 uv sync --locked --inexact（失敗 → 再起動しない）
+6 import smoke              （失敗 → 再起動しない）
+7 report を JSON へ永続化
+8 schedule_restart(active_units(), delay=1.0)
 ```
 
-と、「`uv sync` 失敗 → **再起動しない**」「ff 不可 → **何もせず中断**」、
+と、「パッケージ同期・`uv sync` 失敗 → **再起動しない**」「ff 不可 → **何もせず中断**」、
 安全弁「`expected_head` 必須の 2 段階（楽観ロック）」「単一実行ロック」「`enabled` 設定」が契約。
 
 モックは 1 つも使わない。git は実物、`uv` / `sudo` / `systemctl` は `UpdateSettings` の
@@ -93,6 +94,9 @@ def build_settings(
     uv_hold_until: Path | None = None,
     pid_file: Path | None = None,
     permitted: bool = True,
+    packages_listed: bool = True,
+    packages_exit_code: int = 0,
+    active: tuple[str, ...] = (API_UNIT, UI_UNIT),
     enabled: bool = True,
     sync_timeout: float = 60.0,
 ) -> UpdateSettings:
@@ -107,6 +111,9 @@ def build_settings(
         uv_hold_until: `uv` スタブはこのファイルが現れるまで終わらない（更新中の状態を保つ）
         pid_file: `uv` スタブが自身と子の PID を書き出す先
         permitted: `sudo -n -l` の下見を成功させるか（sudoers 未設置の再現）
+        packages_listed: sudoers に apt パッケージ同期の許可があるか
+        packages_exit_code: apt パッケージ同期の終了コード
+        active: `systemctl is-active` が active と答える unit
         enabled: 自己更新機能の有効・無効
         sync_timeout: `uv sync` のタイムアウト
 
@@ -115,7 +122,7 @@ def build_settings(
     """
     bin_dir = tmp_path / "bin"
     log = tmp_path / "calls.log"
-    systemctl = write_systemctl_stub(bin_dir / "systemctl", log=log)
+    systemctl = write_systemctl_stub(bin_dir / "systemctl", log=log, active=active)
     return UpdateSettings(
         repo_root=clone,
         state_dir=tmp_path / "state",
@@ -130,7 +137,12 @@ def build_settings(
         ),
         systemctl_bin=systemctl,
         sudo_bin=write_sudo_stub(
-            bin_dir / "sudo", systemctl_bin=systemctl, log=log, permitted=permitted
+            bin_dir / "sudo",
+            systemctl_bin=systemctl,
+            log=log,
+            permitted=permitted,
+            packages_listed=packages_listed,
+            packages_exit_code=packages_exit_code,
         ),
         enabled=enabled,
         restart_delay=0.05,
@@ -179,6 +191,7 @@ class TestSuccessfulRun:
             UpdateStep.PREFLIGHT,
             UpdateStep.FETCH,
             UpdateStep.MERGE,
+            UpdateStep.PACKAGES,
             UpdateStep.SYNC,
             UpdateStep.SMOKE,
         ]
@@ -187,17 +200,22 @@ class TestSuccessfulRun:
     def test_external_commands_are_invoked_in_order(
         self, clone: Path, tmp_path: Path, publisher: Path
     ):
-        """`uv sync` → import smoke → 再起動。ログの追記順で観測する."""
+        """パッケージ同期 → `uv sync` → import smoke → 再起動。ログの追記順で観測する.
+
+        venv はシステムの site-packages も見るので、apt のパッケージは `uv sync` と smoke
+        より先に揃える。
+        """
         push_commit(publisher, body="second\n")
         settings = build_settings(clone, tmp_path)
 
         run_to_completion(UpdateRunner(settings))
 
         lines = call_log(log_path(settings))
+        packages = lines.index(f"sudo -n {settings.packages_bin}")
         sync = next(index for index, line in enumerate(lines) if " sync " in line)
         smoke = next(index for index, line in enumerate(lines) if "--no-sync" in line)
         restart = next(index for index, line in enumerate(lines) if "restart" in line)
-        assert sync < smoke < restart, lines
+        assert packages < sync < smoke < restart, lines
 
     def test_working_tree_is_fast_forwarded(
         self, clone: Path, tmp_path: Path, publisher: Path
@@ -271,6 +289,46 @@ class TestRestartIsWithheldOnFailure:
         assert report.state is UpdateState.FAILED
         assert report.step is UpdateStep.SMOKE
         assert restart_calls(log_path(settings)) == []
+
+
+class TestPackages:
+    """Apt パッケージの同期（新リビジョンの一覧に揃える）."""
+
+    def test_failing_package_sync_skips_uv_sync_and_the_restart(
+        self, clone: Path, tmp_path: Path, publisher: Path
+    ):
+        """必要なパッケージが無いまま再起動すると、backend が起動できなくなる."""
+        push_commit(publisher, body="second\n")
+        settings = build_settings(clone, tmp_path, packages_exit_code=100)
+        runner = UpdateRunner(settings)
+
+        run_to_completion(runner)
+
+        report = runner.status()
+        assert report.state is UpdateState.FAILED
+        assert report.step is UpdateStep.PACKAGES
+        assert "100" in report.error
+        lines = call_log(log_path(settings))
+        assert not [line for line in lines if " sync " in line], lines
+        assert restart_calls(log_path(settings)) == [], lines
+
+    def test_sudoers_without_package_sync_aborts_before_touching_the_repository(
+        self, clone: Path, tmp_path: Path, publisher: Path
+    ):
+        """パッケージ同期を足す前の sudoers のままなら、pull する前に中断する."""
+        push_commit(publisher, body="second\n")
+        settings = build_settings(clone, tmp_path, packages_listed=False)
+        before = head(clone)
+        runner = UpdateRunner(settings)
+
+        run_to_completion(runner)
+
+        report = runner.status()
+        assert report.step is UpdateStep.PREFLIGHT
+        assert "./install.sh services" in report.error
+        assert head(clone) == before
+        lines = call_log(log_path(settings))
+        assert f"sudo -n {settings.packages_bin}" not in lines, lines
 
 
 class TestStartIsRefused:

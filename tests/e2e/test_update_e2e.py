@@ -141,6 +141,7 @@ class TestUpdateOverRealHttp:
             "preflight",
             "fetch",
             "merge",
+            "packages",
             "sync",
             "smoke",
         ]
@@ -176,7 +177,7 @@ class TestUpdatePageInTheBrowser:
             timeout=_UI_TIMEOUT_MS
         )
         expect(panel.get_by_test_id("update-steps").locator("li")).to_have_count(
-            5, timeout=_UI_TIMEOUT_MS
+            6, timeout=_UI_TIMEOUT_MS
         )
         expect(panel.get_by_test_id("update-state-label")).to_have_text(
             "再起動しています", timeout=_UI_TIMEOUT_MS

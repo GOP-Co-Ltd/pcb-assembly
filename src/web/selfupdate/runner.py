@@ -4,13 +4,14 @@
 
 ```
 0 単一実行ロック（flock: state_dir/update.lock）  … 同居機の api/ui 同時実行も止まる
-1 restart_permitted()  … sudoers 未設置なら pull する前に中断
+1 restart_permitted() / packages_permitted()  … sudoers 未設置なら pull する前に中断
 2 fetch → fast_forward_blocker → 中断 or 継続
 3 merge --ff-only          （失敗 → 中断）
-4 uv sync --locked --inexact（失敗 → 再起動しない）
-5 import smoke              （失敗 → 再起動しない）
-6 report を JSON へ永続化   … プロセスが死んでも残る唯一の状態
-7 schedule_restart(active_units())
+4 apt パッケージの同期      （失敗 → 再起動しない）
+5 uv sync --locked --inexact（失敗 → 再起動しない）
+6 import smoke              （失敗 → 再起動しない）
+7 report を JSON へ永続化   … プロセスが死んでも残る唯一の状態
+8 schedule_restart(active_units())
 ```
 
 参照先は絶対にリクエストパラメータから受け取らない。ブランチ・remote・ref・`uv` の
@@ -51,6 +52,7 @@ from web.selfupdate.report import (
 )
 from web.selfupdate.service import (
     active_units,
+    packages_permitted,
     restart_permitted,
     schedule_restart,
     stale_unit_warning,
@@ -59,6 +61,7 @@ from web.selfupdate.service import (
 from web.selfupdate.settings import UpdateSettings
 from web.selfupdate.steps import (
     CommandResult,
+    packages_command,
     run_command,
     smoke_command,
     smoke_modules,
@@ -382,9 +385,10 @@ class UpdateRunner:
         units = report.restart_units
 
         # 1 sudoers 未設置なら pull する前に中断する（再起動しないホストでは不要）
-        if not self._step(
-            report, UpdateStep.PREFLIGHT, restart_permitted(settings, units)
-        ):
+        permission = restart_permitted(settings, units) or packages_permitted(
+            settings, units
+        )
+        if not self._step(report, UpdateStep.PREFLIGHT, permission):
             return
 
         # 2 fetch してから改めて中断事由を確認する（開始判定の後に tree が変わりうる）
@@ -402,7 +406,26 @@ class UpdateRunner:
         report.to_head = merged.head if merged else None
         report.to_subject = merged.head_subject if merged else None
 
-        # 4 依存の同期（失敗したら再起動しない。起動できない状態にしないため）
+        # 4 apt のパッケージを新リビジョンの一覧に揃える（失敗したら再起動しない）。
+        # venv はシステムの site-packages も見る（picamera2 / evdev）ので、uv sync と smoke より先。
+        # systemd で動かしていないホスト（開発機）は同期スクリプトも sudoers も持たない
+        if units:
+            packages = run_command(
+                packages_command(settings), timeout=settings.packages_timeout
+            )
+            if not self._step_command(
+                report, UpdateStep.PACKAGES, packages, "apt パッケージの同期"
+            ):
+                return
+        else:
+            self._step(
+                report,
+                UpdateStep.PACKAGES,
+                None,
+                "起動中の pcbasm サービスが無いため省略しました",
+            )
+
+        # 5 依存の同期（失敗したら再起動しない。起動できない状態にしないため）
         synced = run_command(
             sync_command(settings),
             cwd=settings.repo_root,
@@ -412,7 +435,7 @@ class UpdateRunner:
         if not self._step_command(report, UpdateStep.SYNC, synced, "uv sync"):
             return
 
-        # 5 新リビジョンが import できるか（起動失敗で WebUI ごと到達不能になるのを防ぐ）。
+        # 6 新リビジョンが import できるか（起動失敗で WebUI ごと到達不能になるのを防ぐ）。
         # 対象はこのホストが実際に動かすアプリだけ（frontend 専用機で
         # web.api.app を import すると、picamera2 / pcbnew が無いので必ず失敗する）
         modules = smoke_modules(units)
@@ -445,12 +468,12 @@ class UpdateRunner:
         if drifted:
             report.warnings = (*report.warnings, stale_unit_warning(drifted))
 
-        # 6 ここまでの結果を残してから 7 再起動を予約する（順序を逆にしない）
+        # 7 ここまでの結果を残してから 8 再起動を予約する（順序を逆にしない）
         report.state = UpdateState.RESTARTING if units else UpdateState.SUCCEEDED
         report.finished_at = time.time()
         self._save(report)
 
-        # 7 sudo に拒否されればこのプロセスは終了しないので、その事実を残す
+        # 8 sudo に拒否されればこのプロセスは終了しないので、その事実を残す
         if reason := schedule_restart(settings, units):
             report.fail(reason)
             self._save(report)

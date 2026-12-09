@@ -49,6 +49,7 @@ class UpdateStep(StrEnum):
     PREFLIGHT = "preflight"
     FETCH = "fetch"
     MERGE = "merge"
+    PACKAGES = "packages"
     SYNC = "sync"
     SMOKE = "smoke"
 
@@ -62,9 +63,10 @@ STATE_LABELS: dict[UpdateState, str] = {
 }
 
 STEP_LABELS: dict[UpdateStep, str] = {
-    UpdateStep.PREFLIGHT: "再起動権限の確認",
+    UpdateStep.PREFLIGHT: "更新権限の確認",
     UpdateStep.FETCH: "リモートの取得",
     UpdateStep.MERGE: "fast-forward 更新",
+    UpdateStep.PACKAGES: "apt パッケージの同期",
     UpdateStep.SYNC: "依存の同期（uv sync）",
     UpdateStep.SMOKE: "起動チェック（import）",
 }

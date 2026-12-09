@@ -1,0 +1,6 @@
+# 機体（backend を置くホスト）にだけ base.txt に加えて入れる apt のパッケージ。書式は base.txt と同じ
+alsa-utils
+v4l-utils
+kicad
+python3-picamera2
+python3-evdev
