@@ -8,7 +8,8 @@
 (() => {
   const { api, frontendApi, toast, createBackoff } = window.webui;
 
-  // 再起動後の復帰を待つ上限。超えたら待機をやめて、確認方法を表示する
+  // 再起動後の復帰を待つ上限。超えたら待機をやめて、確認方法を表示する。
+  // サーバーが更新中（running）と答えている間は数えない（apt の同期や uv sync は長くかかる）
   const RECOVERY_LIMIT_MS = 180000;
 
   function setupPanel(panel) {
@@ -103,7 +104,7 @@
     function pollOnce(runId) {
       // 再起動中は接続拒否が正常系。指数バックオフで問い合わせを続ける
       const backoff = createBackoff(500, 3000);
-      const deadline = Date.now() + RECOVERY_LIMIT_MS;
+      let deadline = Date.now() + RECOVERY_LIMIT_MS;
       let targetHead = null;
 
       const tick = async () => {
@@ -116,6 +117,9 @@
         if (status) {
           render(status);
           targetHead = status.run.to_head ?? targetHead;
+          if (status.run.state === "running") {
+            deadline = Date.now() + RECOVERY_LIMIT_MS;
+          }
           if (status.run.state === "failed") {
             watching = null;
             render(status);
