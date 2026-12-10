@@ -32,6 +32,7 @@ DOCS = sorted(
             and not path.is_relative_to(_FIRMWARE / "build")
         ),
         *(PROJECT_ROOT / "deploy").rglob("README.md"),
+        *(PROJECT_ROOT / "machines").rglob("*.md"),
     ]
 )
 

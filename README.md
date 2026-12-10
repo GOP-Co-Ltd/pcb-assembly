@@ -38,6 +38,7 @@ sudo reboot
 | 2. 立ち上げ | [立ち上げ](docs/commissioning.md)                                                         | 新しい機体を塗布できる状態まで校正する順序と、各段の合格条件         |
 | 3. 日常     | [日常の運用](docs/daily.md)                                                               | 塗布、ローディング、ノズル清掃、複数機体、通知音、データセットの収集 |
 | 4. 保守     | [保守ガイド](docs/maintenance.md)                                                         | 更新、バックアップと復元、ロールバック、復旧、ホストの追加、ログ     |
+| 確認        | [機体の検証](docs/hardware-verification.md)                                               | XYZ ステージなど機構の性能を測る手順と記録の書式                     |
 | 確認        | [実機受け入れ試験](docs/acceptance.md)                                                    | 変更を merge する前に実機で確かめる項目と手順                        |
 | 参照        | [設定キー一覧](docs/reference/config.md)                                                  | `machine.toml` に書けるキー                                          |
 | 参照        | [ファイルと環境変数](docs/reference/files.md)                                             | 設定・データ・ログの置き場所と、起動時の環境変数                     |
@@ -46,6 +47,7 @@ sudo reboot
 | 設計        | [画像ベース吐出量キャリブレーション要件](docs/design/image-based-dispense-calibration.md) | 運転時の流量補正と、塗布量校正のデータ収集の要件                     |
 | 設計        | [直径ベースの塗布量校正](docs/design/paste-volume-diameter-calibration.md)                | 塗布量の推定モデルと実測記録                                         |
 | 設計        | [ピンセット式 PnP の運動制御](docs/design/pnp-tweezer-motion.md)                          | XYZ のファーム（Klipper の MCU に速度指令を足す案）、サーボ、RL      |
+| 資産        | [機種ごとの資料](machines/README.md)                                                      | 機構の仕様、CAD、検証の合格基準と記録                                |
 | 資産        | [マシン設定テンプレート](deploy/templates/README.md)                                      | 機種ごとの `machine.toml` と `printer.cfg` の初期値                  |
 | 資産        | [GitHub Actions Runner](github-runner/README.md)                                          | CI 用の専用 Raspberry Pi                                             |
 
