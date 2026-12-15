@@ -31,7 +31,7 @@ JOBS_BY_DOMAIN = {
         "toolhead_offset",
         "nozzle_clean_test",
         "dispense_calibration",
-        "dispense_linearity",
+        "dispense_characterization",
         "paste_volume_calibration",
         "paste_volume_refit",
         "paste_dataset_finalize",
@@ -125,7 +125,7 @@ class TestJobList:
             ("toolhead_offset", True, True, True),
             ("nozzle_clean_test", False, True, False),
             ("dispense_calibration", False, True, True),
-            ("dispense_linearity", False, True, True),
+            ("dispense_characterization", False, True, True),
             ("paste_volume_calibration", False, True, True),
             ("paste_volume_refit", False, False, False),
             ("paste_dataset_finalize", False, False, False),
@@ -177,7 +177,7 @@ class TestLoadingPanel:
             "loading",
             "toolhead_offset",
             "dispense_calibration",
-            "dispense_linearity",
+            "dispense_characterization",
             "paste_volume_calibration",
         }
         assert all(catalog.get(name).accepts_commands for name in with_panel)

@@ -3,7 +3,7 @@
 塗布量はスクリュー回転数に比例する（``rotations_per_ul`` 一定）と仮定して制御している。
 この仮定が微小量でも成り立つかを、指令量の水準ごとに多数の点を打ち、合計質量から
 1 点あたりの実塗布量を求めて確かめる。HAL には触れない純粋な算出のみ。
-点を打って計量する手順は web ジョブ ``dispense_linearity`` が担う。
+点を打って計量する手順は web ジョブ ``dispense_characterization`` が担う。
 """
 
 from __future__ import annotations

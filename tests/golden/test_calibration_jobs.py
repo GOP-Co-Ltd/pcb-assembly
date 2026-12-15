@@ -144,11 +144,13 @@ class TestDispenseCalibration:
 
 
 @pytest.mark.slow
-class TestDispenseLinearity:
+class TestDispenseCharacterization:
     @pytest.mark.parametrize(
-        "scenario", scenarios_of("dispense_linearity"), ids=lambda s: s.name
+        "scenario",
+        scenarios_of("dispense_characterization", "linearity"),
+        ids=lambda s: s.name,
     )
-    def test_two_levels(
+    def test_linearity(
         self,
         manager: JobManager,
         job_backend: Backend,
@@ -167,8 +169,9 @@ class TestDispenseLinearity:
         )
 
         record = manager.start(
-            "dispense_linearity",
+            "dispense_characterization",
             {
+                "measurement": "linearity",
                 "amount_min": 0.05,
                 "amount_max": 0.1,
                 "divisions": 2,
@@ -195,6 +198,47 @@ class TestDispenseLinearity:
         assert (artifacts / "dispense_linearity.png").is_file()
         csv_lines = (artifacts / "dispense_linearity.csv").read_text().splitlines()
         assert len(csv_lines) == 3  # 見出し + 2 水準
+        assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
+
+    @pytest.mark.parametrize(
+        "scenario",
+        scenarios_of("dispense_characterization", "prime_delay"),
+        ids=lambda s: s.name,
+    )
+    def test_prime_delay(
+        self,
+        manager: JobManager,
+        job_backend: Backend,
+        machine_klipper: FakeKlipper,
+        audio_player: FakeAudioPlayer,
+        mount_camera: Callable[[Camera], None],
+        plate_shapes: Callable[[float, float], list[Polygon]],
+        scenario: Scenario,
+    ):
+        """プライム → delay を振った線 → 盛り上がりの手前の番号を選び machine.toml へ反映."""
+        mount_camera(
+            scene_camera(
+                machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
+            )
+        )
+
+        record = manager.start(
+            "dispense_characterization",
+            {
+                "measurement": "prime_delay",
+                "delay_min": 0.0,
+                "delay_max": 0.02,
+                "delay_step": 0.01,
+            },
+        )
+        wait_operator(record, audio_player, LOADING_STAGE)
+        manager.submit_command({"type": "extrude", "amount": 0.1})
+        manager.submit_command({"type": "finish"})
+        answer_next_prompt(record, manager, "1: 0.01 s", set())
+        finish(job_backend, record)
+
+        solder = job_backend.machine_config.machine().require_solder()
+        assert solder.defaults.prime_extra_delay == pytest.approx(0.01)
         assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
 
 

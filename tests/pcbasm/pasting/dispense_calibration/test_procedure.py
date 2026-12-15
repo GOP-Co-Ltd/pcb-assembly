@@ -283,6 +283,30 @@ class TestAdopt:
         )
 
 
+class TestDrawLinesPrimeExtraDelay:
+    """線ごとに prime 後の追加遅延を変える（出始めの遅れの掃引）."""
+
+    def test_per_line_delay_pushes_rate_times_delay(self, procedure):
+        with procedure:
+            executions = procedure.draw_lines(
+                LINES, amount_ul=0.5, prime_extra_delay=(0.0, 0.1, 0.2)
+            )
+
+        extras = [e.prime_extra_volume_ul for e in executions]
+        rates = [e.effective_rate_ul_s for e in executions]
+        assert extras == pytest.approx([r * d for r, d in zip(rates, (0.0, 0.1, 0.2))])
+        assert extras[2] > extras[1] > 0.0
+
+    def test_none_uses_machine_default(self, procedure):
+        default = MACHINE.require_solder().defaults.prime_extra_delay
+        with procedure:
+            (execution,) = procedure.draw_lines(LINES[:1], amount_ul=0.5)
+
+        assert execution.prime_extra_volume_ul == pytest.approx(
+            execution.effective_rate_ul_s * default
+        )
+
+
 class TestDepositDots:
     """点を順に塗る（各点 prime → 吐出 → retract、先頭の retract は呼び出し側）."""
 

@@ -160,7 +160,7 @@ FEATURES: tuple[Feature, ...] = (
         capability="solder",
     ),
     Feature(
-        "dispense_linearity",
+        "dispense_characterization",
         "calibration",
         "吐出量・塗布量",
         "pasting/job.html",

@@ -355,11 +355,12 @@ class PasteApplicator:
         transform: Transform,
         fill_speed: float | None = None,
         rate_cap: float | None = None,
+        prime_extra_delay: float | None = None,
     ) -> DispenseExecution:
         """1 本の直線を ``amount_ul`` [μL] で塗布する（キャリブ用プリミティブ）.
 
         ``apply`` のポリゴン経路生成を通さず ``[start, end]`` を直接 1 本の
-        ``FillSequence`` として送信する。塗布高さ・プライム遅延は machine 既定を使う。
+        ``FillSequence`` として送信する。塗布高さは machine 既定を使う。
 
         Args:
             start: 線の始点（``transform`` 適用前の座標）
@@ -370,13 +371,20 @@ class PasteApplicator:
                 速度スイープのように既定値を超える速度を測りたいとき上書きする）
             rate_cap: 吐出レートの頭打ち値 [μL/sec]（``None`` で ``max_dispense_rate``、
                 ``math.inf`` で cap 無効）
+            prime_extra_delay: prime 後の追加遅延 [sec]（``None`` で machine 既定。
+                出始めの遅れの掃引で線ごとに変える）
         """
-        z = paste_height_mm(self._config.defaults)
+        defaults = self._config.defaults
+        z = paste_height_mm(defaults)
         return self._draw_polyline(
             (start.to3d(z), end.to3d(z)),
             applied_mode="line",
             amount_ul=amount_ul,
-            prime_extra_delay=self._config.defaults.prime_extra_delay,
+            prime_extra_delay=(
+                defaults.prime_extra_delay
+                if prime_extra_delay is None
+                else prime_extra_delay
+            ),
             transform=transform,
             fill_speed=fill_speed,
             rate_cap=rate_cap,

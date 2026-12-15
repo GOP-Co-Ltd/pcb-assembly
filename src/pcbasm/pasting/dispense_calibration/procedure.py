@@ -89,6 +89,7 @@ class FlowCalibrationProcedure:
         amount_ul: float | Sequence[float],
         fill_speed: float | Sequence[float] | None = None,
         rate_cap: float | Sequence[float] | None = None,
+        prime_extra_delay: float | Sequence[float] | None = None,
         checkpoint: Callable[[int], None] | None = None,
         retract: bool = True,
     ) -> tuple[DispenseExecution, ...]:
@@ -105,17 +106,20 @@ class FlowCalibrationProcedure:
             amount_ul: 塗布量 [μL]（スカラーか線ごとの列）
             fill_speed: 塗布移動速度 [mm/sec]（``None`` で ``max_fill_speed``。スカラーか列）
             rate_cap: 吐出レートの頭打ち [μL/sec]（``None`` で ``max_dispense_rate``。スカラーか列）
+            prime_extra_delay: prime 後の追加遅延 [sec]（``None`` で machine 既定。スカラーか列）
             checkpoint: 各線を引く直前に線番号（0 始まり）で呼ぶコールバック
                 （web ジョブが中断確認・進捗表示に使う）
             retract: 先頭で baseline まで retract するか（既定 True）
 
         Raises:
-            ValueError: 列で渡した ``amount_ul`` / ``fill_speed`` / ``rate_cap`` の長さが
+            ValueError: 列で渡した ``amount_ul`` / ``fill_speed`` / ``rate_cap`` /
+                ``prime_extra_delay`` の長さが
                 ``lines`` と一致しない場合
         """
         amounts = _per_line(amount_ul, len(lines), "amount_ul")
         speeds = _per_line(fill_speed, len(lines), "fill_speed")
         caps = _per_line(rate_cap, len(lines), "rate_cap")
+        delays = _per_line(prime_extra_delay, len(lines), "prime_extra_delay")
         if retract:
             self._applicator.retract()
         executions: list[DispenseExecution] = []
@@ -130,6 +134,7 @@ class FlowCalibrationProcedure:
                     transform=self._transform,
                     fill_speed=speeds[index],
                     rate_cap=caps[index],
+                    prime_extra_delay=delays[index],
                 )
             )
         return tuple(executions)
