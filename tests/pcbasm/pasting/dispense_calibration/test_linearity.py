@@ -286,9 +286,39 @@ class TestLinearityResult:
         assert single.proportional_slope == pytest.approx(0.8)
         assert single.affine_fit is None
 
+    def test_calibration_makes_the_fit_the_identity(self):
+        # いまの設定（rpu 10、ずれ 0.01）で押し出す量は a - 0.01。
+        # 真の吐出 = 0.8 × 押し出し - 0.005 なら、rpu は 10 / 0.8、ずれは -0.005 にすると実塗布 = 指令
+        result = LinearityResult(
+            measurements=tuple(
+                _measurement(a, 0.8 * (a - 0.01) - 0.005) for a in (0.02, 0.05, 0.1)
+            ),
+            rotations_per_ul=10.0,
+            dispense_offset_ul=0.01,
+        )
+
+        calibration = result.calibration
+        assert calibration is not None
+        assert calibration.rotations_per_ul == pytest.approx(12.5)
+        assert calibration.dispense_offset_ul == pytest.approx(-0.005)
+
+    def test_calibration_needs_a_positive_affine_slope(self):
+        single = LinearityResult(
+            measurements=(_measurement(0.1, 0.08),), rotations_per_ul=8.0
+        )
+        falling = LinearityResult(
+            measurements=(_measurement(0.1, 0.08), _measurement(0.2, 0.04)),
+            rotations_per_ul=8.0,
+        )
+
+        assert single.calibration is None
+        assert falling.calibration is None
+
     def test_write_csv(self, tmp_path: Path):
         result = LinearityResult(
-            measurements=(_measurement(0.1, 0.08),), rotations_per_ul=8.0
+            measurements=(_measurement(0.1, 0.08),),
+            rotations_per_ul=8.0,
+            dispense_offset_ul=0.02,
         )
         path = tmp_path / "linearity.csv"
 
@@ -299,7 +329,8 @@ class TestLinearityResult:
         assert len(rows) == 1
         row = rows[0]
         assert float(row["commanded_ul_per_dot"]) == pytest.approx(0.1)
-        assert float(row["commanded_rev_per_dot"]) == pytest.approx(0.8)
+        # 押し出す回転数はずれを差し引いた量から: (0.1 - 0.02) × 8
+        assert float(row["commanded_rev_per_dot"]) == pytest.approx(0.64)
         assert int(row["dot_count"]) == 10
         assert float(row["mass_mg"]) == pytest.approx(3.2)
         assert float(row["measured_ul_per_dot"]) == pytest.approx(0.08)

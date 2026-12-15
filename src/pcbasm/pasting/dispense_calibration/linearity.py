@@ -292,16 +292,31 @@ class LinearityMeasurement:
 
 
 @attrs.frozen
+class DispenseCalibration:
+    """実塗布量が指令量に一致する吐出の設定.
+
+    Attributes:
+        rotations_per_ul: 1μL あたりの回転数 [rev/μL]
+        dispense_offset_ul: 1 回の吐出ごとに乗る実塗布量 [μL]
+    """
+
+    rotations_per_ul: float
+    dispense_offset_ul: float
+
+
+@attrs.frozen
 class LinearityResult:
     """全水準の計量結果と、指令量 → 実塗布量のあてはめ.
 
     Attributes:
         measurements: 水準ごとの計量結果（指令量の昇順）
         rotations_per_ul: 点を打ったときの rotations_per_ul [rev/μL]
+        dispense_offset_ul: 点を打ったときの 1 回の吐出のずれ [μL]（押し出す量は指令量からこれを引いた量）
     """
 
     measurements: tuple[LinearityMeasurement, ...] = attrs.field(converter=tuple)
     rotations_per_ul: float
+    dispense_offset_ul: float = 0.0
 
     @property
     def proportional_slope(self) -> float | None:
@@ -325,6 +340,25 @@ class LinearityResult:
         slope, intercept = statistics.linear_regression(xs, ys)
         return slope, intercept
 
+    @property
+    def calibration(self) -> DispenseCalibration | None:
+        """一次式のあてはめから、実塗布量 = 指令量になる設定を求める.
+
+        押し出す量は ``指令 − c0``（c0 は点を打ったときのずれ）なので、
+        ``実塗布 = a × (指令 − c0) + c`` とみると、一次式の切片 b は ``c − a × c0`` になる。
+        rotations_per_ul を ``1 / a`` 倍、ずれを ``c = b + a × c0`` にすれば ``実塗布 = 指令`` になる。
+
+        一次式が求まらない、または傾きが正でなければ None。
+        """
+        fit = self.affine_fit
+        if fit is None or fit[0] <= 0.0:
+            return None
+        slope, intercept = fit
+        return DispenseCalibration(
+            rotations_per_ul=self.rotations_per_ul / slope,
+            dispense_offset_ul=intercept + slope * self.dispense_offset_ul,
+        )
+
     def write_csv(self, path: Path) -> None:
         """水準ごとの計量結果を CSV へ書き出す."""
         with path.open("w", newline="") as f:
@@ -344,7 +378,7 @@ class LinearityResult:
                 writer.writerow(
                     (
                         f"{m.amount_ul:.6g}",
-                        f"{m.amount_ul * self.rotations_per_ul:.6g}",
+                        f"{self._pushed_ul(m.amount_ul) * self.rotations_per_ul:.6g}",
                         m.dot_count,
                         f"{m.mass_mg:.6g}",
                         f"{m.measured_ul_per_dot:.6g}",
@@ -352,6 +386,9 @@ class LinearityResult:
                         f"{m.paste_height:.6g}",
                     )
                 )
+
+    def _pushed_ul(self, amount_ul: float) -> float:
+        return max(amount_ul - self.dispense_offset_ul, 0.0)
 
     def _xy(self) -> tuple[list[float], list[float]]:
         return (

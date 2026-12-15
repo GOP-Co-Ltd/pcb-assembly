@@ -22,10 +22,6 @@ from pcbasm.pasting.paste_volume.dataset.metadata import DatasetView
 from pcbasm.pasting.session import PasteSession
 from pcbasm.vision.crop import RectCrop
 
-# prime 後の追加遅延は量に依らず一定量を押し出すので、指令量と塗布痕の対応が歪む。
-# 校正の dataset も運転時補正もこの値で塗る（補正の比は指令量だけを分母に取る）。
-PRIME_EXTRA_DELAY = 0.0
-
 # 中心の 1 view だけを撮る
 CENTER_VIEW = DatasetView(number=0)
 
@@ -86,7 +82,7 @@ class DotCaptureRun:
         settle_sec: float = 0.0,
         stage_prefix: str = "",
     ) -> None:
-        """撮影器を組み、塗布パラメータの prime 後の追加遅延を :data:`PRIME_EXTRA_DELAY` にする.
+        """撮影器を組む.
 
         Args:
             session: Board 計測済みのセッション
@@ -101,7 +97,7 @@ class DotCaptureRun:
         self._capturer = PointCapturer(
             session, crop_size_px=crop_size_px, frame_sink=hooks.frame
         )
-        self._params = attrs.evolve(params, prime_extra_delay=PRIME_EXTRA_DELAY)
+        self._params = params
         self._views = tuple(views)
         self._settle_sec = settle_sec
         self._stage_prefix = stage_prefix

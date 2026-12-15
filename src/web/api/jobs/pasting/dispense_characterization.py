@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
+import attrs
+
 from pcbasm.pasting.dispense_calibration.linearity import (
     SPACINGS,
     LinearityLevel,
@@ -54,8 +56,9 @@ _DELAY = ParamGroup("出始めの遅れ: prime_extra_delay の掃引")
 
 _PLOT = "dispense_linearity.png"
 _CSV = "dispense_linearity.csv"
-# 出始めの遅れの選択肢のうち、設定を変えずに終える項目
+# 設定を変えずに終える選択肢と、反映する選択肢
 _KEEP = "反映しない"
+_APPLY = "反映する"
 
 
 def register(catalog: JobCatalog) -> None:
@@ -348,7 +351,9 @@ def _measure_linearity(
         )
     procedure.applicator.retract()
     result = LinearityResult(
-        measurements=(), rotations_per_ul=procedure.rotations_per_ul
+        measurements=(),
+        rotations_per_ul=procedure.rotations_per_ul,
+        dispense_offset_ul=ctx.solder.dispenser.dispense_offset_ul,
     )
     for level in levels:
         position = f"[{level.index + 1}/{len(levels)}]"
@@ -397,21 +402,51 @@ def _measure_linearity(
             f"{measurement.measured_ul_per_dot:.4f} uL/点（効率 "
             f"{measurement.efficiency:.3f}）"
         )
-        result = LinearityResult(
-            measurements=(*result.measurements, measurement),
-            rotations_per_ul=result.rotations_per_ul,
-        )
+        result = attrs.evolve(result, measurements=(*result.measurements, measurement))
         _write_outputs(ctx, result, first=len(result.measurements) == 1)
 
     if not result.measurements:
         return JobResult(summary="計量した水準がありません")
+    summary = _summary(result)
+    if (applied := _apply_calibration(ctx, result)) is not None:
+        summary += f" / {applied}"
     return JobResult(
-        summary=_summary(result),
+        summary=summary,
         artifacts=(
             ctx.artifact("指令量 vs 実塗布量", _PLOT, "image"),
             ctx.artifact("計量結果 CSV", _CSV, "file"),
         ),
     )
+
+
+def _apply_calibration(ctx: JobContext, result: LinearityResult) -> str | None:
+    """実塗布量 = 指令量になる設定を示し、選ばれたら machine.toml へ書く（書いた内容を返す）."""
+    calibration = result.calibration
+    if calibration is None:
+        ctx.log("一次式が求まらないため、校正値は出せません（2 水準以上が要ります）")
+        return None
+    values = {
+        "solder.dispenser.rotations_per_ul": round(calibration.rotations_per_ul, 6),
+        "solder.dispenser.dispense_offset_ul": round(calibration.dispense_offset_ul, 6),
+    }
+    text = (
+        f"rotations_per_ul = {calibration.rotations_per_ul:.4f} rev/uL"
+        f"（現在 {result.rotations_per_ul:.4f}）、dispense_offset_ul = "
+        f"{calibration.dispense_offset_ul:+.4f} uL（現在 {result.dispense_offset_ul:+.4f}）"
+    )
+    ctx.log(f"実塗布量 = 指令量になる設定: {text}")
+    if (
+        ctx.choose(
+            "この設定を machine.toml へ反映しますか",
+            (_APPLY, _KEEP),
+            default=_KEEP,
+        )
+        != _APPLY
+    ):
+        return None
+    ctx.apply_machine_settings(values)
+    ctx.log(f"machine.toml へ反映しました: {text}")
+    return f"反映済み: {text}"
 
 
 def _write_outputs(ctx: JobContext, result: LinearityResult, *, first: bool) -> None:

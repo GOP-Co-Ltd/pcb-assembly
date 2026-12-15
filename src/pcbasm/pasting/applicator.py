@@ -48,9 +48,9 @@ class DispenseExecution:
         applied_mode: 実際に使った塗布方式
         path_length_mm: 塗布経路長 [mm]
         commanded_volume_ul: 指令した塗布量 [μL]
-        prime_extra_volume_ul: プライム追加遅延で余分に押し出した量 [μL]
+        prime_extra_volume_ul: うちプライム追加遅延の間に始点で押し出した量 [μL]
         effective_rate_ul_s: 実効吐出レート [μL/sec]
-        rotations: 吐出に使った回転数 [rev]（プライム追加分込み）
+        rotations: 吐出に使った回転数 [rev]（``dispense_offset_ul`` を差し引いた押し出し量ぶん）
         fill_speed: 実効塗布移動速度（点塗布など移動が無いときは ``None``）
     """
 
@@ -418,14 +418,13 @@ class PasteApplicator:
         self._klipper.send_gcode(
             sequence.to_gcode(self._stage, self._dispenser) + GCode.wait_for_done()
         )
-        prime_extra = sequence.prime_extra_volume_ul
         return DispenseExecution(
             applied_mode=applied_mode,
             path_length_mm=path.length(),
             commanded_volume_ul=amount_ul,
-            prime_extra_volume_ul=prime_extra,
+            prime_extra_volume_ul=sequence.prime_extra_volume_ul,
             effective_rate_ul_s=sequence.effective_rate,
-            rotations=(amount_ul + prime_extra) * self._dispenser.rotations_per_ul,
+            rotations=sequence.pushed_amount_ul * self._dispenser.rotations_per_ul,
             fill_speed=sequence.actual_fill_speed(),
         )
 

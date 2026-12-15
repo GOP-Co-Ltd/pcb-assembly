@@ -18,7 +18,6 @@ from pcbasm.geometry import Point2d
 from pcbasm.hal.fake import FakeCamera, FakeKlipper
 from pcbasm.pasting.applicator import PasteApplicationResult, PasteApplicator
 from pcbasm.pasting.dot_capture import (
-    PRIME_EXTRA_DELAY,
     DotCaptureRun,
     DotCaptureSink,
     DotSpot,
@@ -164,12 +163,12 @@ class TestRun:
 
 
 class TestParams:
-    def test_only_the_prime_extra_delay_is_fixed(self, session: PasteSession):
-        """追加遅延は量に依らず一定量を押し出し、指令量と塗布痕の対応を歪める."""
+    def test_params_are_used_as_given(self, session: PasteSession):
+        """追加遅延中の押し出しは塗布量の内数なので、遅延も本番と同じ値で塗る."""
         params = attrs.evolve(
             session.machine.require_solder().defaults, prime_extra_delay=0.5
         )
 
         run = DotCaptureRun(session, RecordingHooks(), crop_size_px=20, params=params)
 
-        assert run.params == attrs.evolve(params, prime_extra_delay=PRIME_EXTRA_DELAY)
+        assert run.params == params

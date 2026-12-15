@@ -48,7 +48,6 @@ from pcbasm.pasting.dispense_calibration.lines import plan_rate_sweep, plan_spee
 from pcbasm.pasting.dispense_calibration.mass import RotationsPerUlRound
 from pcbasm.pasting.dispense_calibration.params import CalibrationParams
 from pcbasm.pasting.dispense_calibration.procedure import FlowCalibrationProcedure
-from pcbasm.pasting.dot_capture import PRIME_EXTRA_DELAY
 from pcbasm.pasting.fill_sequence import FillSequence, MicroLineSequence
 from pcbasm.pasting.hierarchy import PadHierarchy
 from pcbasm.pasting.nozzle_clean import clean_nozzle, resolve_nozzle_clean
@@ -546,7 +545,6 @@ class TestPasteDataset:
         params = attrs.evolve(
             machine.require_solder().defaults,
             paste_height=DEFAULT_PASTE_HEIGHT_MM,
-            prime_extra_delay=PRIME_EXTRA_DELAY,
         )
 
         with session.make_applicator() as applicator:

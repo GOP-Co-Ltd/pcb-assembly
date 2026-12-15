@@ -167,20 +167,27 @@ def slot_area(length: float, bead_width: float) -> float:
     return length * bead_width + math.pi * (bead_width / 2.0) ** 2
 
 
-def rate_sweep_amount_ul(rate: float, line_length: float, fill_speed: float) -> float:
+def rate_sweep_amount_ul(
+    rate: float,
+    line_length: float,
+    fill_speed: float,
+    *,
+    prime_extra_delay: float = 0.0,
+) -> float:
     """② のレート掃引で指令レートを実際に出すための 1 線あたりの吐出量 [μL].
 
     ``FillSequence`` は移動速度を主設定とし、吐出レートを
-    ``total_amount × fill_speed / 経路長`` で導出する（``rate_cap`` は頭打ちにしか
-    働かない）。移動速度 ``fill_speed`` を変えずに指令レート ``rate`` を出すには
-    吐出量を ``rate × line_length / fill_speed`` にする。
+    ``total_amount × fill_speed / (経路長 + fill_speed × 追加遅延)`` で導出する（``rate_cap`` は
+    頭打ちにしか働かない）。移動速度 ``fill_speed`` を変えずに指令レート ``rate`` を出すには
+    吐出量を ``rate × (line_length / fill_speed + prime_extra_delay)`` にする。
 
     Args:
         rate: 指令吐出レート [μL/sec]
         line_length: 線の長さ [mm]
         fill_speed: 線引きの移動速度 [mm/sec]
+        prime_extra_delay: 線を引くときの prime 後の追加遅延 [sec]
     """
-    return rate * line_length / fill_speed
+    return rate * (line_length / fill_speed + prime_extra_delay)
 
 
 def speed_sweep_amount_ul(

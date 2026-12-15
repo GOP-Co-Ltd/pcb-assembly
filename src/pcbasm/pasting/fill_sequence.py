@@ -47,6 +47,14 @@ class FillSequence:
     場合はレートを上限で頭打ちし、移動速度を下げて ``motion_time == dispense_time`` を保つ。
     これにより塗布量 ``total_amount_ul`` は経路全体に均一に塗布され、経路上で吐出量が不足しない。
 
+    prime 後の追加遅延（``prime_extra_delay``）の間も始点で押し出し続ける。その量は塗布量の
+    内数で、遅延を変えても押し出す総量は変わらない（遅延は出始めの遅れを待つ時間で、量は変えない）。
+    線では残りを経路に塗るので、実効レートを ``total × v / (L + v × d)`` に下げて移動速度 v を保つ。
+    点では遅延中の押し出しを塗布量で打ち切る。
+
+    押し出す量は塗布量から ``motion.dispense_offset_ul``（1 回の吐出ごとに乗る一定量）を
+    差し引いた量（0 未満にはしない）。
+
     吐出レートの頭打ち値は ``rate_cap`` で決まる:
 
     - ``None`` = ``motion.max_dispense_rate`` で cap（通常塗布）
@@ -79,22 +87,41 @@ class FillSequence:
             self.motion.max_fill_speed if self.fill_speed is None else self.fill_speed
         )
 
+    def _pushed_amount(self) -> float:
+        return max(self.total_amount_ul - self.motion.dispense_offset_ul, 0.0)
+
     def _effective_rate(self) -> float:
-        """実効吐出レート [μL/sec]。fill_speed で量を出すのに要るレートを cap で頭打ち."""
+        """実効吐出レート [μL/sec]。fill_speed で量を出すのに要るレートを cap で頭打ち.
+
+        追加遅延 d の間の押し出しも量の内数なので、残りを経路長 L で塗って速度 v を保つレート
+        ``量 × v / (L + v × d)`` を求める。
+        """
         cap = self._rate_cap()
         length = self.path.length()
         if length <= 0:  # 点フィル: その場吐出なので上限レートで出す
             return cap
-        r_desired = self.total_amount_ul * self._fill_speed() / length
+        speed = self._fill_speed()
+        r_desired = (
+            self._pushed_amount() * speed / (length + speed * self.prime_extra_delay)
+        )
         return min(r_desired, cap)
 
     def _dispense_time(self) -> float:
+        """追加遅延のあと、残りを吐出する時間 [sec]."""
         rate = self._effective_rate()
-        return self.total_amount_ul / rate if rate > 0 else 0.0
+        remaining = self._pushed_amount() - self._extra_amount()
+        return remaining / rate if rate > 0 else 0.0
 
     def _extra_amount(self) -> float:
-        """prime_extra_delay の間に実効レートで余分に押し出す量 [μL]."""
-        return self._effective_rate() * self.prime_extra_delay
+        """prime_extra_delay の間に始点で押し出す量 [μL]（押し出す量の内数）."""
+        return min(
+            self._effective_rate() * self.prime_extra_delay, self._pushed_amount()
+        )
+
+    @property
+    def pushed_amount_ul(self) -> float:
+        """押し出す量 [μL]（塗布量 − ``dispense_offset_ul``。prime の押し戻しは含まない）."""
+        return self._pushed_amount()
 
     @property
     def effective_rate(self) -> float:
@@ -111,7 +138,7 @@ class FillSequence:
 
     @property
     def prime_extra_volume_ul(self) -> float:
-        """Prime 追加遅延中に基板上へ押し出す体積 [μL]."""
+        """Prime 追加遅延中に始点で押し出す体積 [μL]（押し出す量の内数）."""
         return self._extra_amount()
 
     def _prime_time(self) -> float:
@@ -156,9 +183,7 @@ class FillSequence:
         gc.append(GCode.wait_for_done())
 
         # 2. prime+吐出を 1 連続動作として非同期開始
-        amount = (
-            self.motion.retract_amount + self._extra_amount() + self.total_amount_ul
-        )
+        amount = self.motion.retract_amount + self._pushed_amount()
         gc.append(
             dispenser.pushpull(amount, rate, self.motion.dispense_accel, sync=False)
         )

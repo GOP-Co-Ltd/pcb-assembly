@@ -131,13 +131,14 @@ class RateSweepPoint:
 
 
 def plan_rate_sweep(
-    params: CalibrationParams, *, fill_speed: float
+    params: CalibrationParams, *, fill_speed: float, prime_extra_delay: float = 0.0
 ) -> tuple[tuple[RateSweepPoint, ...] | None, str | None]:
     """② のレート列と線位置を計画する（掃引点ごとに専用の線位置を確保する）.
 
     Args:
         params: 掃引範囲・線設定・銅板寸法
         fill_speed: 固定する移動速度 [mm/sec]（通常 ``max_fill_speed``）
+        prime_extra_delay: 線を引くときの prime 後の追加遅延 [sec]（その間の押し出しも量に含む）
 
     Returns:
         ``(points, None)`` または ``(None, 理由)``（レート列が空 / 線が収まらない）
@@ -156,7 +157,12 @@ def plan_rate_sweep(
             RateSweepPoint(
                 index=index,
                 rate=rate,
-                amount_ul=rate_sweep_amount_ul(rate, params.line_length, fill_speed),
+                amount_ul=rate_sweep_amount_ul(
+                    rate,
+                    params.line_length,
+                    fill_speed,
+                    prime_extra_delay=prime_extra_delay,
+                ),
                 start=start,
                 end=end,
             )

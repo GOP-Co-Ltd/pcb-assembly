@@ -185,9 +185,18 @@ class TestDispenseCharacterization:
         manager.submit_command({"type": "finish"})
         answered: set[str] = set()
         # 0.05 uL × 3 点は 0.567 mg 相当、0.1 uL × 3 点は 1.134 mg 相当
-        for answer in (True, 0.3, True, 0.9):
+        for answer in (True, 0.3, True, 0.9, "反映する"):
             answer_next_prompt(record, manager, answer, answered)
         finish(job_backend, record)
+
+        # 1 点あたり 0.3 / 3 / 3.78 と 0.9 / 3 / 3.78 uL の一次式で、実塗布 = 指令になる値
+        dispenser = job_backend.machine_config.machine().require_solder().dispenser
+        slope = (0.9 - 0.3) / 3 / 3.78 / 0.05
+        # machine.toml には 6 桁に丸めて書く
+        assert dispenser.rotations_per_ul == pytest.approx(45.783133 / slope, abs=1e-6)
+        assert dispenser.dispense_offset_ul == pytest.approx(
+            0.3 / 3 / 3.78 - slope * 0.05, abs=1e-6
+        )
 
         artifacts = job_settings.webui_data_dir / record.id
         assert record.result is not None

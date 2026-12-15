@@ -396,6 +396,7 @@ class DispenseMotion:
         lift_height: 塗布後の上昇高さ [mm]
         micro_line_settle_seconds: 微小線で上空に押し出してから下降するまでの静定待ち [sec]
         post_dispense_settle_seconds: 塗布の移動が終わってからヘッドを上げるまでの静定待ち [sec]
+        dispense_offset_ul: 1 回の吐出ごとに指令量に関係なく乗る実塗布量 [μL]（押し出す量から差し引く）
     """
 
     max_fill_speed: float
@@ -407,6 +408,7 @@ class DispenseMotion:
     lift_height: float
     micro_line_settle_seconds: float
     post_dispense_settle_seconds: float
+    dispense_offset_ul: float = 0.0
 
     @property
     def retract_accel(self) -> float:

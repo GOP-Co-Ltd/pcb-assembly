@@ -9,9 +9,11 @@ stage / dispenser は FakeKlipper 上の実 XYZStage / PasteDispenser を使い�
 FakeKlipper の printer.cfg は rotation_distance=1、max_velocity=100 なので、rotations_per_ul=1 のディスペンサーが出す ``MANUAL_STEPPER`` の MOVE / SPEED / ACCEL は μL・μL/s・μL/s² の値そのもの、移動（``Speed.rate(1.0)``）の feed は F6000 になる。
 
 速度モデル: 移動速度 ``max_fill_speed`` を主設定とし、吐出レートはこれに追従して導出する
-（``r = total_amount * max_fill_speed / path長``）。導出レートが頭打ち値（``rate_cap``、
+（追加遅延 d が 0 なら ``r = total_amount * max_fill_speed / path長``）。導出レートが頭打ち値（``rate_cap``、
 既定は ``max_dispense_rate``）を超える場合はレートを上限で頭打ちし、移動速度を
 ``cap * 長 / total`` に下げて ``motion_time == dispense_time`` を保つ。
+
+追加遅延 d の間の押し出しは塗布量の内数で、d を変えても押し出す総量は変わらない。
 """
 
 import math
@@ -77,7 +79,9 @@ def _dispense_rate(klipper: FakeKlipper) -> float:
     )
 
 
-def _sequence(path: Path, *, rate_cap: float | None = None) -> FillSequence:
+def _sequence(
+    path: Path, *, rate_cap: float | None = None, prime_extra_delay: float = 0.0
+) -> FillSequence:
     """具体的な数値で構成した FillSequence を返す（テスト間で共有）.
 
     total_amount=20, max_fill_speed=2.0, max_dispense_rate=10.0。
@@ -85,14 +89,14 @@ def _sequence(path: Path, *, rate_cap: float | None = None) -> FillSequence:
       dispense_time = 20/4 = 5, 速度 = 10/5 = 2.0 = max_fill_speed。
     - 経路長 L=2（cap バインド）: r_desired = 20*2/2 = 20 > 10 → rate=10,
       dispense_time = 20/10 = 2, 速度 = 2/2 = 1.0 = cap*L/total。
-    prime_extra_delay=0.5 のとき extra = 実効レート * 0.5。
+    上の値は ``prime_extra_delay`` = 0 のとき。
     ``rate_cap`` 未指定（None）のとき頭打ち値は max_dispense_rate（現行等価）。
     """
     return FillSequence(
         path=path,
         total_amount_ul=20.0,
         motion=_MOTION,
-        prime_extra_delay=0.5,
+        prime_extra_delay=prime_extra_delay,
         rate_cap=rate_cap,
     )
 
@@ -126,28 +130,28 @@ class TestFillSequence:
         """接近→下降→prime+吐出→経路→速度0→リトラクトと上昇を同時開始→同期."""
         path = Path([Point3d(0.0, 0.0, 5.0), Point3d(10.0, 0.0, 5.0)])
 
-        klipper = _run(_sequence(path))
+        klipper = _run(_sequence(path, prime_extra_delay=5.0))
 
         assert klipper.sent_lines == [
             # 接近上空(z=first.z+lift) → 下降(z=first.z)。lift_height=3
             "G1 X0.0 Y0.0 Z8.0 F6000.0",
             "G1 X0.0 Y0.0 Z5.0 F6000.0",
             "M400",
-            # prime+吐出を1つの連続動作として非同期開始。
-            # 量 = retraction + extra_amount + total_amount。
-            # L=10 で実効レート=4.0、extra = 4.0 * 0.5 = 2.0 → 10 + 2 + 20 = 32。
+            # prime+吐出を1つの連続動作として非同期開始。量 = retraction + total_amount
+            # （追加遅延中の押し出しは total_amount の内数）。
+            # 実効レート = 20 * 2 / (10 + 2 * 5) = 2.0 → 10 + 20 = 30。
             f"{_STEPPER} SET_POSITION=0.0",
-            f"{_STEPPER} MOVE=32.0 SPEED=4.0 ACCEL=8.0 SYNC=0",
-            # prime の所要時間（台形 2.75 s + prime_extra_delay 0.5 s）を待ってから
-            # path 全体を fill_speed（非 cap なので max_fill_speed = 2.0 mm/s）で走る
-            "G4 P3250",
+            f"{_STEPPER} MOVE=30.0 SPEED=2.0 ACCEL=8.0 SYNC=0",
+            # prime の所要時間（台形 5.125 s + prime_extra_delay 5 s）を待ってから、残り 10 uL を
+            # 5 s で出しながら path 全体を max_fill_speed = 2.0 mm/s で走る
+            "G4 P10125",
             "G1 X0.0 Y0.0 Z5.0 F120.0",
             "G1 X10.0 Y0.0 Z5.0 F120.0",
             # 速度 0 の境界。ここまで M400 を挟まない
             "G4 P0",
             # 吐出後の座標を維持したまま（SET_POSITION なし）リトラクションを非同期 queue し、
             # 同時に上昇(z=last.z+lift)する
-            f"{_STEPPER} MOVE=22.0 SPEED=5.0 ACCEL=10.0 SYNC=0",
+            f"{_STEPPER} MOVE=20.0 SPEED=5.0 ACCEL=10.0 SYNC=0",
             "G1 X10.0 Y0.0 Z8.0 F6000.0",
             f"{_STEPPER} SYNC=1",
         ]
@@ -168,19 +172,22 @@ class TestDispenseSeconds:
     """Prime から吐出が終わるまでの時間（所要時間の予測が読む）."""
 
     def test_path_runs_for_the_dispense_time_after_prime(self):
-        # L=10: prime 2.75 s + 追加遅延 0.5 s のあと、20 uL を 4 uL/s で 5 s 走る
+        # L=10, d=5: 実効レート 2 uL/s。prime 5.125 s + 追加遅延 5 s のあと、
+        # 残り 20 - 2 * 5 = 10 uL を 2 uL/s で 5 s 走る
         path = Path([Point3d(0.0, 0.0, 5.0), Point3d(10.0, 0.0, 5.0)])
 
-        assert _sequence(path).dispense_seconds == pytest.approx(3.25 + 5.0)
+        sequence = _sequence(path, prime_extra_delay=5.0)
+
+        assert sequence.dispense_seconds == pytest.approx(10.125 + 5.0)
 
     def test_point_fill_waits_the_same_time(self):
         # 点は上限 10 uL/s でその場に出す: prime 台形(10, 10, 8) = 10/8 + (10 - 6.25)/10 と
-        # 追加遅延 0.5 s、吐出 20/10 s を 1 回の G4 で待つ
+        # 追加遅延 0.5 s、残り 20 - 10 * 0.5 = 15 uL の吐出 1.5 s を 1 回の G4 で待つ
         path = Path([Point3d(0.0, 0.0, 5.0)])
-        sequence = _sequence(path)
+        sequence = _sequence(path, prime_extra_delay=0.5)
 
-        assert sequence.dispense_seconds == pytest.approx(1.625 + 0.5 + 2.0)
-        assert "G4 P4125" in _run(sequence).sent_lines
+        assert sequence.dispense_seconds == pytest.approx(1.625 + 0.5 + 1.5)
+        assert "G4 P3625" in _run(sequence).sent_lines
 
 
 class TestRateCap:
@@ -231,8 +238,11 @@ class TestRateCap:
 
         assert _dispense_rate(klipper) == pytest.approx(expected)
 
+    @pytest.mark.parametrize("delay", [0.0, 0.5])
     @pytest.mark.parametrize("rate", [1.0, 4.0, 16.0])
-    def test_rate_sweep_amount_reaches_commanded_rate_at_fixed_speed(self, rate: float):
+    def test_rate_sweep_amount_reaches_commanded_rate_at_fixed_speed(
+        self, rate: float, delay: float
+    ):
         """吐出量キャリブ ② のレート掃引契約.
 
         rate_cap は頭打ちにしか働かないため、固定量では r_desired = 量×速度/長
@@ -243,8 +253,11 @@ class TestRateCap:
         length, speed = 10.0, 2.0
         sequence = FillSequence(
             path=Path([Point3d(0.0, 0.0, 5.0), Point3d(length, 0.0, 5.0)]),
-            total_amount_ul=rate_sweep_amount_ul(rate, length, speed),
+            total_amount_ul=rate_sweep_amount_ul(
+                rate, length, speed, prime_extra_delay=delay
+            ),
             motion=_MOTION,
+            prime_extra_delay=delay,
             fill_speed=speed,
             rate_cap=rate,
         )
@@ -253,6 +266,88 @@ class TestRateCap:
         actual = sequence.actual_fill_speed()
         assert actual is not None
         assert actual.resolve(100.0) == pytest.approx(speed)
+
+
+_LINE = Path([Point3d(0.0, 0.0, 5.0), Point3d(10.0, 0.0, 5.0)])
+_SHORT_LINE = Path([Point3d(0.0, 0.0, 5.0), Point3d(2.0, 0.0, 5.0)])
+_POINT = Path([Point3d(0.0, 0.0, 5.0)])
+
+
+def _pushed_ul(klipper: FakeKlipper) -> float:
+    """塗布の MOVE（prime + 吐出）で押し出した量 [μL]."""
+    return _stepper_moves(klipper)[0]["MOVE"]
+
+
+class TestPrimeExtraDelayIsPartOfAmount:
+    """追加遅延中の押し出しは塗布量の内数（遅延を変えても総量は変わらない）."""
+
+    @pytest.mark.parametrize("path", [_LINE, _SHORT_LINE, _POINT])
+    @pytest.mark.parametrize("delay", [0.0, 0.5, 5.0])
+    def test_pushes_retraction_plus_amount_whatever_the_delay(
+        self, path: Path, delay: float
+    ):
+        klipper = _run(_sequence(path, prime_extra_delay=delay))
+
+        assert _pushed_ul(klipper) == pytest.approx(10.0 + 20.0)
+
+    def test_line_keeps_fill_speed_by_lowering_the_rate(self):
+        # r = 20 * 2 / (10 + 2 * 0.5) = 40/11。始点で r * d、残りを経路で max_fill_speed
+        sequence = _sequence(_LINE, prime_extra_delay=0.5)
+
+        assert sequence.effective_rate == pytest.approx(40.0 / 11.0)
+        assert sequence.prime_extra_volume_ul == pytest.approx(20.0 / 11.0)
+        speed = sequence.actual_fill_speed()
+        assert speed is not None
+        assert speed.resolve(100.0) == pytest.approx(2.0)
+
+    def test_capped_line_slows_down_for_the_remaining_amount(self):
+        # L=2, d=0.5: r = 40/3 > 10 なので上限 10。始点で 5 uL、残り 15 uL を 1.5 s で 2 mm
+        sequence = _sequence(_SHORT_LINE, prime_extra_delay=0.5)
+
+        assert sequence.effective_rate == pytest.approx(10.0)
+        assert sequence.prime_extra_volume_ul == pytest.approx(5.0)
+        speed = sequence.actual_fill_speed()
+        assert speed is not None
+        assert speed.resolve(100.0) == pytest.approx(2.0 / 1.5)
+
+    def test_point_delay_longer_than_the_amount_pushes_only_the_amount(self):
+        # 上限 10 uL/s で 5 s は 50 uL だが、塗布量 20 uL で打ち切る。待ちは prime + 追加遅延
+        sequence = _sequence(_POINT, prime_extra_delay=5.0)
+
+        assert sequence.prime_extra_volume_ul == pytest.approx(20.0)
+        assert sequence.dispense_seconds == pytest.approx(1.625 + 5.0)
+        assert "G4 P6625" in _run(sequence).sent_lines
+
+
+class TestDispenseOffset:
+    """1 回の吐出ごとに乗る一定量（``dispense_offset_ul``）を押し出し量から差し引く."""
+
+    @pytest.mark.parametrize("path", [_LINE, _POINT])
+    @pytest.mark.parametrize(("offset", "pushed"), [(-2.0, 22.0), (3.0, 17.0)])
+    def test_pushes_amount_minus_offset(self, path: Path, offset: float, pushed: float):
+        sequence = attrs.evolve(
+            _sequence(path), motion=attrs.evolve(_MOTION, dispense_offset_ul=offset)
+        )
+
+        assert _pushed_ul(_run(sequence)) == pytest.approx(10.0 + pushed)
+        assert sequence.pushed_amount_ul == pytest.approx(pushed)
+
+    def test_offset_larger_than_amount_pushes_nothing(self):
+        sequence = attrs.evolve(
+            _sequence(_POINT), motion=attrs.evolve(_MOTION, dispense_offset_ul=30.0)
+        )
+
+        assert _pushed_ul(_run(sequence)) == pytest.approx(10.0)
+        assert sequence.pushed_amount_ul == 0.0
+
+    def test_line_keeps_fill_speed(self):
+        sequence = attrs.evolve(
+            _sequence(_LINE), motion=attrs.evolve(_MOTION, dispense_offset_ul=4.0)
+        )
+
+        speed = sequence.actual_fill_speed()
+        assert speed is not None
+        assert speed.resolve(100.0) == pytest.approx(2.0)
 
 
 def _micro_sequence(path: Path, *, settle_seconds: float = 1.5) -> MicroLineSequence:

@@ -566,7 +566,11 @@ def _calibrate_max_dispense_rate(
     density = ctx.solder.paste_density
     params = _params(ctx)
 
-    points, message = plan_rate_sweep(params, fill_speed=fill_speed)
+    points, message = plan_rate_sweep(
+        params,
+        fill_speed=fill_speed,
+        prime_extra_delay=ctx.solder.defaults.prime_extra_delay,
+    )
     if points is None:
         ctx.log(message or "")
         raise CalibrationCancelled()
