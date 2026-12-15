@@ -36,4 +36,13 @@ ui: ## Run UI frontend server
 dev: ## Run fake backend and frontend together (isolated ports and temp dir)
 	uv run python -m web.dev
 
+# 設置済みの unit（install.sh services が置いた api / ui）だけを再起動する。
+# ssh でブランチを切り替えたときなど、作業ツリーの変更を読み込ませるのに使う（継ぎ目の env は install.sh と同じ）
+SYSTEMD_UNIT_DIR ?= /etc/systemd/system
+SUDO ?= sudo
+restart: ## Restart the installed services (pcbasm-api / pcbasm-ui)
+	@units="$(sort $(notdir $(wildcard $(SYSTEMD_UNIT_DIR)/pcbasm-*.service)))"; \
+	[ -n "$$units" ] || { echo "設置済みのサービスがありません（./install.sh services で設置する）" >&2; exit 1; }; \
+	$(SUDO) systemctl restart $$units
+
 check: format type test-short ## Run format, type check and short tests

@@ -80,6 +80,7 @@ Python 3.12+ で HAL、ビジョン処理、制御ロジック、3D 幾何計算
 - `make check`: format → type → test-short
 - `make api`: backend WebAPI 起動（port 8081）
 - `make ui`: UI frontend 起動（port 8080）
+- `make restart`: 設置済みのサービス（`pcbasm-api` / `pcbasm-ui`）を再起動する（実機ホスト用。sudo を使う）
 - `make dev`: Klipper もカメラも fake にした backend と frontend を同時に起動（隔離ポート 8099 / 8098 と一時ディレクトリ、手動・ブラウザ確認用）
 
 ## 不変の原則
