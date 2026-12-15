@@ -65,6 +65,7 @@ SCENARIOS = (
     Scenario("nozzle_clean_test", "homed"),
     Scenario("nozzle_clean_test", "unhomed"),
     Scenario("dispense_calibration", "all"),
+    Scenario("dispense_linearity", "two_levels"),
     Scenario("paste_volume_calibration", "small_grid"),
     Scenario("machine_check", "all_ok"),
     Scenario("machine_check", "camera_mismatch", succeeds=False),

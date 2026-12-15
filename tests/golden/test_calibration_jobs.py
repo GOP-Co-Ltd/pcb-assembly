@@ -144,6 +144,61 @@ class TestDispenseCalibration:
 
 
 @pytest.mark.slow
+class TestDispenseLinearity:
+    @pytest.mark.parametrize(
+        "scenario", scenarios_of("dispense_linearity"), ids=lambda s: s.name
+    )
+    def test_two_levels(
+        self,
+        manager: JobManager,
+        job_backend: Backend,
+        job_settings: Env,
+        machine_klipper: FakeKlipper,
+        audio_player: FakeAudioPlayer,
+        mount_camera: Callable[[Camera], None],
+        plate_shapes: Callable[[float, float], list[Polygon]],
+        scenario: Scenario,
+    ):
+        """プライム → 水準ごとにタール → 点 → 計量 → 指令量 vs 実塗布量の図と CSV."""
+        mount_camera(
+            scene_camera(
+                machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
+            )
+        )
+
+        record = manager.start(
+            "dispense_linearity",
+            {
+                "amount_min": 0.05,
+                "amount_max": 0.1,
+                "divisions": 2,
+                "spacing": "linear",
+                "min_dots": 3,
+                "max_dots": 3,
+            },
+        )
+        wait_operator(record, audio_player, LOADING_STAGE)
+        manager.submit_command({"type": "extrude", "amount": 0.1})
+        manager.submit_command({"type": "finish"})
+        answered: set[str] = set()
+        # 0.05 uL × 3 点は 0.567 mg 相当、0.1 uL × 3 点は 1.134 mg 相当
+        for answer in (True, 0.3, True, 0.9):
+            answer_next_prompt(record, manager, answer, answered)
+        finish(job_backend, record)
+
+        artifacts = job_settings.webui_data_dir / record.id
+        assert record.result is not None
+        assert [a.label for a in record.result.artifacts][:2] == [
+            "指令量 vs 実塗布量",
+            "計量結果 CSV",
+        ]
+        assert (artifacts / "dispense_linearity.png").is_file()
+        csv_lines = (artifacts / "dispense_linearity.csv").read_text().splitlines()
+        assert len(csv_lines) == 3  # 見出し + 2 水準
+        assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
+
+
+@pytest.mark.slow
 class TestPasteVolumeCalibration:
     @pytest.mark.parametrize(
         "scenario",

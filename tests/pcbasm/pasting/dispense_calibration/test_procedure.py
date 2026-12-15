@@ -281,3 +281,39 @@ class TestAdopt:
         assert _dispense_distances_mm(klipper) == pytest.approx(
             [(RETRACT_AMOUNT + 0.5) * 2.0 * ROTATION_DISTANCE]
         )
+
+
+class TestDepositDots:
+    """点を順に塗る（各点 prime → 吐出 → retract、先頭の retract は呼び出し側）."""
+
+    POINTS = (Point2d(0.0, 0.0), Point2d(2.0, 0.0), Point2d(4.0, 0.0))
+
+    def test_sends_one_gcode_per_dot(self, procedure, klipper):
+        with procedure:
+            klipper.clear_sent()
+            executions = procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+            assert len(klipper.sent) == len(self.POINTS)
+
+        assert len(executions) == len(self.POINTS)
+        assert all(e.applied_mode == "dot" for e in executions)
+        assert _dispense_amounts_ul(
+            klipper, procedure.rotations_per_ul
+        ) == pytest.approx([RETRACT_AMOUNT + 0.02] * len(self.POINTS))
+
+    def test_transform_is_applied_to_every_dot(self, procedure, klipper):
+        with procedure:
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+
+        visited = {
+            (round(m["x"], 6), round(m["y"], 6)) for m in klipper.g1_moves() if "x" in m
+        }
+        for point in self.POINTS:
+            assert (point.x + 100.0, point.y + 50.0) in visited
+
+    def test_checkpoint_is_called_before_each_dot(self, procedure):
+        seen: list[int] = []
+        with procedure:
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02, checkpoint=seen.append)
+
+        assert seen == [0, 1, 2]

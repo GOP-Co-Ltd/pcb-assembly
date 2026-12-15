@@ -2,7 +2,7 @@
 
 import pytest
 
-from pcbasm.pasting.sweep import sweep_schedule
+from pcbasm.pasting.sweep import log_sweep_schedule, sweep_schedule
 
 
 class TestSweepSchedule:
@@ -20,3 +20,20 @@ class TestSweepSchedule:
     )
     def test_invalid_input_returns_empty(self, minimum, maximum, divisions):
         assert sweep_schedule(minimum, maximum, divisions) == ()
+
+
+class TestLogSweepSchedule:
+    """微小量側を密に取る対数間隔（等比）の昇順列."""
+
+    def test_geometric_ascending(self):
+        assert log_sweep_schedule(0.01, 1.0, 3) == pytest.approx((0.01, 0.1, 1.0))
+
+    def test_single_division_returns_minimum(self):
+        assert log_sweep_schedule(2.0, 8.0, 1) == (2.0,)
+
+    @pytest.mark.parametrize(
+        ("minimum", "maximum", "divisions"),
+        [(0.0, 5.0, 3), (-1.0, 5.0, 3), (5.0, 1.0, 3), (1.0, 5.0, 0)],
+    )
+    def test_invalid_input_returns_empty(self, minimum, maximum, divisions):
+        assert log_sweep_schedule(minimum, maximum, divisions) == ()

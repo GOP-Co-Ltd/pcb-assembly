@@ -134,6 +134,33 @@ class FlowCalibrationProcedure:
             )
         return tuple(executions)
 
+    def deposit_dots(
+        self,
+        points: Sequence[Point2d],
+        *,
+        amount_ul: float,
+        checkpoint: Callable[[int], None] | None = None,
+    ) -> tuple[DispenseExecution, ...]:
+        """各点へ ``amount_ul`` ずつ点塗布する（ブロッキング）.
+
+        各点は machine 既定の塗布パラメータで prime → 吐出 → retract する（実際の点塗布と同じ）。
+        先頭の retract は行わない。最初の呼び出しの前に呼び出し側が 1 回 retract する。
+
+        Args:
+            points: 点の位置（``transform`` 適用前の board 座標）
+            amount_ul: 1 点あたりの塗布量 [μL]
+            checkpoint: 各点を打つ直前に点番号（0 始まり）で呼ぶコールバック
+        """
+        executions: list[DispenseExecution] = []
+        for index, point in enumerate(points):
+            if checkpoint is not None:
+                checkpoint(index)
+            result = self._applicator.deposit_at(
+                point, amount_ul=amount_ul, transform=self._transform
+            )
+            executions.extend(result.sequences)
+        return tuple(executions)
+
     def adopt(self, round: RotationsPerUlRound) -> None:
         """① の算出値を採用し、以降の線引きを新 rotations_per_ul で行う."""
         self._applicator.adopt_rotations_per_ul(round.computed)
