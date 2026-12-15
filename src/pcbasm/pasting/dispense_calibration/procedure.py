@@ -1,8 +1,8 @@
 """流量キャリブレーションの機械手順（銅板・applicator を束ねる）.
 
 計測済みの銅板（:class:`~pcbasm.pasting.plate.CopperPlate`）へ線を引き、
-メニューループ中保持し続ける applicator を管理する。① で採用した ``rotations_per_ul`` は
-この applicator へ差し替え、以降の線引きに使う。
+ラウンドをまたいで保持し続ける applicator を管理する。吐出量の校正で採用した
+``rotations_per_ul`` と ``dispense_offset_ul`` はこの applicator へ差し替え、以降の塗布に使う。
 
 ユーザー対話・進捗・中断・ログ文言は持たない（web ジョブ側の責務）。
 """
@@ -18,7 +18,6 @@ import attrs
 from pcbasm.gcode import GCode
 from pcbasm.geometry import Point2d, Transform
 from pcbasm.pasting.applicator import DispenseExecution, PasteApplicator
-from pcbasm.pasting.dispense_calibration.mass import RotationsPerUlRound
 from pcbasm.pasting.plate import CopperPlate
 from pcbasm.pasting.session import PasteSession
 
@@ -64,6 +63,11 @@ class FlowCalibrationProcedure:
         return self._applicator.rotations_per_ul
 
     @property
+    def dispense_offset_ul(self) -> float:
+        """現在の applicator が使っている dispense_offset_ul [μL]."""
+        return self._applicator.dispense_offset_ul
+
+    @property
     def transform(self) -> Transform:
         """銅板 board 座標 → 機械座標（高さ面込み）."""
         return self._transform
@@ -89,41 +93,28 @@ class FlowCalibrationProcedure:
         lines: Sequence[tuple[Point2d, Point2d]],
         *,
         amount_ul: float | Sequence[float],
-        fill_speed: float | Sequence[float] | None = None,
-        rate_cap: float | Sequence[float] | None = None,
         prime_extra_delay: float | Sequence[float] | None = None,
         checkpoint: Callable[[int], None] | None = None,
-        retract: bool = True,
     ) -> tuple[DispenseExecution, ...]:
         """Retract してから各線を順に塗布する（ブロッキング）.
 
         各 ``draw_line`` の ``FillSequence`` が prime → 吐出 → retract を内包するため、
         線間・線後の追加 retract は不要。先頭の retract はプライム済みのペーストを
-        baseline まで引き戻すためのもので、直前の ``draw_lines`` から追加のプライムを
-        していない続きの線（② の点ごとの計量）では ``retract=False`` で省く
-        （retract は相対移動なので繰り返すと累積する）。
+        baseline まで引き戻すためのもの。
 
         Args:
             lines: 各線の (始点, 終点)（``transform`` 適用前の board 座標）
             amount_ul: 塗布量 [μL]（スカラーか線ごとの列）
-            fill_speed: 塗布移動速度 [mm/sec]（``None`` で ``max_fill_speed``。スカラーか列）
-            rate_cap: 吐出レートの頭打ち [μL/sec]（``None`` で ``max_dispense_rate``。スカラーか列）
             prime_extra_delay: prime 後の追加遅延 [sec]（``None`` で machine 既定。スカラーか列）
             checkpoint: 各線を引く直前に線番号（0 始まり）で呼ぶコールバック
                 （web ジョブが中断確認・進捗表示に使う）
-            retract: 先頭で baseline まで retract するか（既定 True）
 
         Raises:
-            ValueError: 列で渡した ``amount_ul`` / ``fill_speed`` / ``rate_cap`` /
-                ``prime_extra_delay`` の長さが
-                ``lines`` と一致しない場合
+            ValueError: 列で渡した ``amount_ul`` / ``prime_extra_delay`` の長さが ``lines`` と一致しない場合
         """
         amounts = _per_line(amount_ul, len(lines), "amount_ul")
-        speeds = _per_line(fill_speed, len(lines), "fill_speed")
-        caps = _per_line(rate_cap, len(lines), "rate_cap")
         delays = _per_line(prime_extra_delay, len(lines), "prime_extra_delay")
-        if retract:
-            self._applicator.retract()
+        self._applicator.retract()
         executions: list[DispenseExecution] = []
         for index, (start, end) in enumerate(lines):
             if checkpoint is not None:
@@ -134,8 +125,6 @@ class FlowCalibrationProcedure:
                     end,
                     amount_ul=amounts[index],
                     transform=self._transform,
-                    fill_speed=speeds[index],
-                    rate_cap=caps[index],
                     prime_extra_delay=delays[index],
                 )
             )
@@ -174,9 +163,10 @@ class FlowCalibrationProcedure:
             executions.extend(result.sequences)
         return tuple(executions)
 
-    def adopt(self, round: RotationsPerUlRound) -> None:
-        """① の算出値を採用し、以降の線引きを新 rotations_per_ul で行う."""
-        self._applicator.adopt_rotations_per_ul(round.computed)
+    def adopt(self, *, rotations_per_ul: float, dispense_offset_ul: float) -> None:
+        """吐出量の校正の算出値を採用し、以降の塗布に使う."""
+        self._applicator.adopt_rotations_per_ul(rotations_per_ul)
+        self._applicator.adopt_dispense_offset_ul(dispense_offset_ul)
 
     def _send_move(self, *, z: float) -> None:
         self._session.klipper.send_gcode(

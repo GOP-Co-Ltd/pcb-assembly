@@ -192,7 +192,7 @@
 
 ### A9 オフセットと吐出量・塗布量の校正
 
-- 画面: `toolhead_offset`、`dispense_calibration`（①）、`paste_volume_calibration`（小さい格子）
+- 画面: `toolhead_offset`、`dispense_calibration`（反映して再計測 → 反映して終了）、`paste_volume_calibration`（小さい格子）
 - 合格条件: それぞれ値が保存され、Apply の後に設定ページの値と一致する
 
 ### A10 通知音、プレビュー、設定の保存
@@ -227,8 +227,8 @@
 
 ### A16 校正の残り
 
-- 画面: `dispense_calibration`（②③）、`paste_volume_refit`、`paste_dataset_finalize`
-- 合格条件: ②③が値を保存する。refit が保存済みのデータセットから校正を作り直す。収集を途中で止めてできた `.incomplete` を、finalize で確定できる
+- 画面: `prime_delay_calibration`、`paste_volume_refit`、`paste_dataset_finalize`
+- 合格条件: `prime_extra_delay` を保存する。refit が保存済みのデータセットから校正を作り直す。収集を途中で止めてできた `.incomplete` を、finalize で確定できる
 
 ### A17 基板とプレビュー
 

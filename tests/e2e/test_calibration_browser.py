@@ -136,36 +136,6 @@ class TestNozzlePositionsOverBrowser:
         )
 
 
-class TestDispenseCalibrationOverBrowser:
-    """吐出量キャリブレーション統合ジョブ画面の実ブラウザ操作.
-
-    SSR の静的属性（`data-loading-stage` / `data-runtime-editable` / ボタン id）は
-    tests/web/ui/test_pages.py が見る。ここは `calibration_menu.js` が付ける初期状態
-    だけを実ブラウザで確認する。
-    """
-
-    def test_menu_buttons_are_disabled_before_any_job(
-        self, live_ui: LiveUi, browser_page
-    ):
-        browser_page.goto(
-            f"{live_ui.base_url}/dispense_calibration",
-            wait_until="domcontentloaded",
-        )
-        browser_page.get_by_test_id("calibration-menu").wait_for(
-            state="visible", timeout=10_000
-        )
-
-        # ①②③/全実行/終了 のメニューボタン（ジョブ未実行なので全て disabled）
-        for testid in (
-            "calib-rotations-per-ul",
-            "calib-max-dispense-rate",
-            "calib-max-fill-speed",
-            "calib-all",
-            "calib-finish",
-        ):
-            expect(browser_page.get_by_test_id(testid)).to_be_disabled()
-
-
 class TestPasteVolumeCalibrationSelect:
     """収集フォームの volume_calibration がブラウザ上で <select> になる.
 

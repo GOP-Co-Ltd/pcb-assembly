@@ -2,27 +2,28 @@
 {% block main %}
 <h2>{{ feature_label }}</h2>
 <p class="job-intro">
-  既存の rotations_per_ul を基準に、銅板へ線を引いて ①→②→③ を順に補正します。
+  銅板に大きい点と小さい点の 2 種類を打ち、電子天秤で 2 回（累計）量って、rotations_per_ul と dispense_offset_ul を同時に求めます。
+  タールは 1 回だけです。大きい点を打って量り、銅板をタールせずに戻して小さい点を打ち、累計を量ります。
   rotations_per_ul の初期値をゼロから作る場合は、先に「ペーストローディング」画面の質量キャリブレーションを使ってください。
-  ① と ② では線の質量を量るので、電子天秤を用意します。
 </p>
 <ol class="job-intro">
-  <li>未塗布の銅板を装置に置き、「実行」を押す（位置合わせと高さ計測の後、キャリブレーションメニューが押せるようになる）</li>
-  <li>「ローディング」欄の押出/吸引でプライムする</li>
-  <li>① ② ③ のボタンで補正を実行する（途中の指示はジョブのログに出る）</li>
-  <li>「終了（設定反映へ）」を押す</li>
+  <li>未塗布の銅板を装置に置き、「実行」を押す（位置合わせと高さ計測の後、ローディングが押せるようになる）</li>
+  <li>「ローディング」欄の押出/吸引でプライムし、終了する</li>
+  <li>ログの指示に従って、タール・計量を行う</li>
+  <li>算出した値の扱いを選ぶ</li>
 </ol>
 <p class="job-intro">
-  採用した値はその時点で machine.toml に保存され、途中で中止しても残ります。
+  ラウンドの後に「反映して再計測」「反映して終了」「反映せず終了」を選べます。
+  反映すると machine.toml の solder.dispenser.rotations_per_ul と solder.dispenser.dispense_offset_ul に保存され、途中で中止しても残ります。
+  「反映して再計測」では新しい値で次のラウンドを打つので、傾きがほぼ 1、ずれが前回の値とほぼ同じになるまで繰り返します。
+  実行中に変えた値は、次のラウンドから効きます。
 </p>
 {% include "partials/job_form.html" %}
-{% include "partials/calibration_menu.html" %}
 {% include "partials/loading_controls.html" %}
 {% include "partials/job_console.html" %}
 {% endblock %}
 {% block scripts %}
 {{ super() }}
 <script src="{{ static_asset('js/pasting/loading_controls.js') }}"></script>
-<script src="{{ static_asset('js/pasting/calibration_menu.js') }}"></script>
 <script src="{{ static_asset('js/pasting/dispense_runtime_params.js') }}"></script>
 {% endblock %}

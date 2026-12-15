@@ -1,14 +1,6 @@
-"""流量キャリブレーションの数理（質量計測 → 係数、掃引の量計算、収束判定）.
+"""質量 → rotations_per_ul（ローディングページの質量キャリブ）と、線の面積換算.
 
-HAL には触れない純粋な算出のみ。実際に線を引いて計量する手順は
-:mod:`pcbasm.pasting.dispense_calibration.procedure` と web ジョブが担う。
-
-キャリブ対象（依存順 ①→②→③）:
-    ① ``rotations_per_ul`` — モーター回転 ↔ 吐出体積の係数（量の基準）
-    ② ``max_dispense_rate`` — 吐出レート上限 [μL/sec]（効率の落ちで検出）
-    ③ ``max_fill_speed`` — 連続塗布できる移動速度上限 [mm/sec]（目視選択）
-
-線の塗布面積はスロット（stadium）近似で統一する（:func:`slot_area`）。
+HAL には触れない純粋な算出のみ。線の塗布面積はスロット（stadium）近似で統一する（:func:`slot_area`）。
 """
 
 import math
@@ -18,9 +10,6 @@ from typing import Self
 import attrs
 
 from pcbasm.validators import is_finite_number
-
-# ① 収束判定の相対許容（採用→再計測ループの収束ヒント表示用）
-CONVERGENCE_REL_TOL = 0.02
 
 
 @attrs.frozen
@@ -167,33 +156,10 @@ def slot_area(length: float, bead_width: float) -> float:
     return length * bead_width + math.pi * (bead_width / 2.0) ** 2
 
 
-def rate_sweep_amount_ul(
-    rate: float,
-    line_length: float,
-    fill_speed: float,
-    *,
-    prime_extra_delay: float = 0.0,
-) -> float:
-    """② のレート掃引で指令レートを実際に出すための 1 線あたりの吐出量 [μL].
-
-    ``FillSequence`` は移動速度を主設定とし、吐出レートを
-    ``total_amount × fill_speed / (経路長 + fill_speed × 追加遅延)`` で導出する（``rate_cap`` は
-    頭打ちにしか働かない）。移動速度 ``fill_speed`` を変えずに指令レート ``rate`` を出すには
-    吐出量を ``rate × (line_length / fill_speed + prime_extra_delay)`` にする。
-
-    Args:
-        rate: 指令吐出レート [μL/sec]
-        line_length: 線の長さ [mm]
-        fill_speed: 線引きの移動速度 [mm/sec]
-        prime_extra_delay: 線を引くときの prime 後の追加遅延 [sec]
-    """
-    return rate * (line_length / fill_speed + prime_extra_delay)
-
-
-def speed_sweep_amount_ul(
+def area_equivalent_amount_ul(
     line_length: float, bead_width: float, ul_per_mm2: float
 ) -> float:
-    """③ の速度掃引で 1 線に塗る実塗布同等の量 [μL]（面積換算）.
+    """1 線に塗る実塗布同等の量 [μL]（面積換算）.
 
     Args:
         line_length: 線の長さ [mm]
@@ -201,143 +167,3 @@ def speed_sweep_amount_ul(
         ul_per_mm2: 単位面積あたりの塗布量 [μL/mm²]
     """
     return ul_per_mm2 * slot_area(line_length, bead_width)
-
-
-def commanded_rotations(
-    *, line_count: int, amount_ul: float, rotations_per_ul: float
-) -> float:
-    """① で ``line_count`` 本を ``amount_ul`` ずつ引くときに指令する回転数 [rev]."""
-    return line_count * amount_ul * rotations_per_ul
-
-
-@attrs.frozen
-class RateMeasurement:
-    """② の 1 レートでの計測.
-
-    Attributes:
-        rate: 指令吐出レート [μL/sec]
-        measured_ul: 計量から換算した実吐出体積 [μL]（= mass / density）
-        commanded_ul: 指令吐出体積 [μL]
-    """
-
-    rate: float = attrs.field(validator=attrs.validators.gt(0.0))
-    measured_ul: float = attrs.field(validator=attrs.validators.ge(0.0))
-    commanded_ul: float = attrs.field(validator=attrs.validators.gt(0.0))
-
-    @property
-    def efficiency(self) -> float:
-        """吐出効率 ``measured_ul / commanded_ul``（無次元）."""
-        return self.measured_ul / self.commanded_ul
-
-
-@attrs.frozen
-class DispenseRateCalibration:
-    """② 吐出効率の落ち検出から ``max_dispense_rate`` を求める.
-
-    各レートの計測（:class:`RateMeasurement`）を低レート→高レートの順に持つ。
-    低レート側 ``baseline_count`` 点の efficiency 中央値を baseline とし、baseline から
-    ``drop_frac`` を超えて初めて落ちたレートの**直前**のレートを上限とみなす。
-    判定不能なら ``None``（raise しない）。
-
-    Attributes:
-        measurements: レート昇順の計測列
-        drop_frac: baseline からの相対低下しきい値（既定 0.10 = 10%）
-        baseline_count: baseline 中央値を取る低レート側の点数（既定 3）
-    """
-
-    measurements: tuple[RateMeasurement, ...] = attrs.field(converter=tuple)
-    drop_frac: float = 0.10
-    baseline_count: int = 3
-
-    @property
-    def efficiencies(self) -> tuple[float, ...]:
-        """各レートの efficiency をレート昇順で並べたもの."""
-        return tuple(m.efficiency for m in self.measurements)
-
-    @property
-    def baseline_efficiency(self) -> float | None:
-        """低レート側 ``baseline_count`` 点の efficiency 中央値（計測が無ければ None）."""
-        if not self.measurements:
-            return None
-        n = min(self.baseline_count, len(self.measurements))
-        return statistics.median(self.efficiencies[:n])
-
-    @property
-    def max_dispense_rate(self) -> float | None:
-        """効率の落ちを初めて示す直前のレート [μL/sec]（判定不能は None）.
-
-        1 点目で既に落ちている場合（直前が無い）や、全域で落ちが無い場合は None。
-        """
-        baseline = self.baseline_efficiency
-        if baseline is None:
-            return None
-        threshold = baseline * (1.0 - self.drop_frac)
-        for i, eff in enumerate(self.efficiencies):
-            if eff < threshold:
-                return None if i == 0 else self.measurements[i - 1].rate
-        return None
-
-
-@attrs.frozen
-class RotationsPerUlRound:
-    """① 検証ループの 1 ラウンド（前後の rotations_per_ul）.
-
-    検証前に使っていた値 ``previous`` で塗布・計量し、その結果から算出した
-    新値 ``computed`` の相対差で収束を判定する。
-
-    Attributes:
-        previous: このラウンドで使った（検証前の）rotations_per_ul [rev/μL]
-        computed: 計量から算出した新しい rotations_per_ul [rev/μL]
-        rotations_used: このラウンドで指令した回転数 [rev]
-    """
-
-    previous: float = attrs.field(validator=attrs.validators.gt(0.0))
-    computed: float = attrs.field(validator=attrs.validators.gt(0.0))
-    rotations_used: float
-
-    @classmethod
-    def evaluate(
-        cls,
-        *,
-        mass_mg: float,
-        line_count: int,
-        amount_ul: float,
-        previous_rotations_per_ul: float,
-        density_mg_per_ul: float,
-    ) -> Self:
-        """① の 1 ラウンド（``line_count`` 本 × ``amount_ul`` を引いて計量）を評価する.
-
-        指令回転数 ``line_count × amount_ul × previous_rotations_per_ul`` と計量質量から
-        新 ``rotations_per_ul`` を算出する。``dispense_accel`` は設定値のまま触らない。
-
-        Args:
-            mass_mg: 全線の合計質量 [mg]
-            line_count: 引いた線の本数
-            amount_ul: 1 線あたりの指令量 [μL]
-            previous_rotations_per_ul: 線引きに使った rotations_per_ul [rev/μL]
-            density_mg_per_ul: はんだペースト密度 [mg/μL]
-        """
-        rotations_used = commanded_rotations(
-            line_count=line_count,
-            amount_ul=amount_ul,
-            rotations_per_ul=previous_rotations_per_ul,
-        )
-        flow = FlowCalibration(
-            rotations=rotations_used,
-            masses_mg=(mass_mg,),
-            density_mg_per_ul=density_mg_per_ul,
-        )
-        return cls(
-            previous=previous_rotations_per_ul,
-            computed=flow.rotations_per_ul,
-            rotations_used=rotations_used,
-        )
-
-    @property
-    def relative_change(self) -> float:
-        """``|computed - previous| / previous``（無次元）."""
-        return abs(self.computed - self.previous) / self.previous
-
-    def converged(self, rel_tol: float = CONVERGENCE_REL_TOL) -> bool:
-        """前後の rotations_per_ul が相対許容 ``rel_tol`` 内かを判定する."""
-        return self.relative_change <= rel_tol

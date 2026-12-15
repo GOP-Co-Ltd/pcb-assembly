@@ -10,7 +10,7 @@
   const panel = document.getElementById("loading-controls");
   if (!panel || !jobs) return;
 
-  // 吐出量キャリブはメニュー段階のプライムと ① 専用ローディング段階の両方でボタンを有効化する
+  // ローディング欄を押せる段階（ジョブ定義の stages）
   const loadingStages = new Set(JSON.parse(panel.dataset.loadingStages));
   const amountInput = document.getElementById("lc-amount");
   const rotationsInput = document.getElementById("lc-rotations");

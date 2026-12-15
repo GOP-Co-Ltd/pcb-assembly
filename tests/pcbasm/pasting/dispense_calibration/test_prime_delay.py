@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from pcbasm.pasting.dispense_calibration.mass import speed_sweep_amount_ul
+from pcbasm.pasting.dispense_calibration.mass import area_equivalent_amount_ul
 from pcbasm.pasting.dispense_calibration.prime_delay import (
     PrimeDelayParams,
     delay_schedule,
@@ -41,12 +41,20 @@ class TestPrimeDelayParams:
 
     def test_from_mapping_reads_only_its_own_keys(self):
         params = PrimeDelayParams.from_mapping(
-            {"delay_max": "0.2", "board_width": 50, "amount_min": 0.01}
+            {
+                "delay_max": "0.2",
+                "board_width": 50,
+                "removal_z_offset": 2,
+                "amount_min": 0.01,
+            }
         )
 
         assert params.delay_max == pytest.approx(0.2)
         assert params.board_width == pytest.approx(50.0)
-        assert params == PrimeDelayParams(delay_max=0.2, board_width=50.0)
+        assert params.removal_z_offset == pytest.approx(2.0)
+        assert params == PrimeDelayParams(
+            delay_max=0.2, board_width=50.0, removal_z_offset=2.0
+        )
 
 
 class TestPlanPrimeDelaySweep:
@@ -62,7 +70,7 @@ class TestPlanPrimeDelaySweep:
         )
         assert [p.index for p in sweep.points] == [0, 1, 2]
         assert sweep.amount_ul == pytest.approx(
-            speed_sweep_amount_ul(params.delay_line_length, 0.3, 0.2)
+            area_equivalent_amount_ul(params.delay_line_length, 0.3, 0.2)
         )
         layout = params.line_layout(3)
         assert [(p.start, p.end) for p in sweep.points] == list(layout.lines)

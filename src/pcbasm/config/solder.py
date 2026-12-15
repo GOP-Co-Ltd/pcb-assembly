@@ -80,7 +80,7 @@ class DispenserConfig:
         retract_rate: リトラクション速度 [μL/sec]
         retract_accel_factor: リトラクション加速度係数（> 1.0）
         dispense_offset_ul: 1 回の吐出ごとに指令量に関係なく乗る実塗布量 [μL]（負なら目減り）。
-            吐出特性の計測（線形性）の切片で、押し出す量から差し引く
+            吐出量の校正（大小 2 種の点の計量）で求める。押し出す量から差し引く
     """
 
     rotations_per_ul: float = attrs.field(

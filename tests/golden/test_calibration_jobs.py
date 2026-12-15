@@ -25,6 +25,11 @@ from pcbasm.hal import Camera, XYZStage
 from pcbasm.hal.fake import FakeAudioPlayer, FakeKlipper
 from pcbasm.kicad import load_board
 from pcbasm.kicad.build import generate_rect_pcb, save_board
+from pcbasm.pasting.dispense_calibration.dots import (
+    DispenseFit,
+    Weighing,
+    fit_dispense,
+)
 from pcbasm.pasting.paste_volume.calibration import CALIBRATION_SUFFIX
 from pcbasm.pasting.paste_volume.runtime_correction import (
     FlowCalibrationOutcome,
@@ -54,7 +59,6 @@ from tests.support.paths import LED_BLINKER_PCB, PASTE_DATASET_PENDING
 from tests.support.web import answer_next_prompt, register_synthetic
 from web.api.backend import Backend
 from web.api.env import Env
-from web.api.jobs.pasting.dispense_calibration import CALIBRATION_MENU_STAGE
 from web.api.jobs.runtime.catalog import JobCatalog
 from web.api.jobs.runtime.context import JobContext
 from web.api.jobs.runtime.manager import JobManager
@@ -94,63 +98,53 @@ def plate_shapes(
     return shapes
 
 
+def _prompt_sounds(audio_player: FakeAudioPlayer) -> int:
+    return sum(sound == "prompt" for sound, *_ in audio_player.played)
+
+
+def _expected_fit(
+    *, rpu0: float, c0: float, large_mass: float, total_mass: float
+) -> DispenseFit:
+    """Density 3.78 と :data:`DOT_PARAMS` の大小の点の計量からのあてはめ."""
+    fit, message = fit_dispense(
+        Weighing(
+            large_amount=0.3,
+            large_dot_count=2,
+            small_amount=0.02,
+            small_dot_count=3,
+            large_mass_mg=large_mass,
+            total_mass_mg=total_mass,
+            density_mg_per_ul=3.78,
+            rotations_per_ul=rpu0,
+            dispense_offset_ul=c0,
+        )
+    )
+    assert fit is not None, message
+    return fit
+
+
+# 既定値を変えても golden が変わらないよう、点の量・数・高さを固定する
+DOT_PARAMS = {
+    "large_amount": 0.3,
+    "large_dot_count": 2,
+    "large_paste_height": 0.2,
+    "small_amount": 0.02,
+    "small_dot_count": 3,
+    "small_paste_height": 0.1,
+}
+# 指令どおりの質量（0.3 uL × 2 点、0.02 uL × 3 点、密度 3.78 mg/uL）
+IDEAL_LARGE_MASS = 0.3 * 2 * 3.78
+IDEAL_TOTAL_MASS = IDEAL_LARGE_MASS + 0.02 * 3 * 3.78
+
+
 @pytest.mark.slow
 class TestDispenseCalibration:
     @pytest.mark.parametrize(
-        "scenario", scenarios_of("dispense_calibration"), ids=lambda s: s.name
-    )
-    def test_all(
-        self,
-        manager: JobManager,
-        job_backend: Backend,
-        machine_klipper: FakeKlipper,
-        audio_player: FakeAudioPlayer,
-        mount_camera: Callable[[Camera], None],
-        plate_shapes: Callable[[float, float], list[Polygon]],
-        scenario: Scenario,
-    ):
-        """メニューの「すべて」で ① → ② → ③ を続けて回し、採った値を machine.toml へ反映して終える."""
-        mount_camera(
-            scene_camera(
-                machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
-            )
-        )
-
-        record = manager.start("dispense_calibration", {})
-        wait_operator(record, audio_player, CALIBRATION_MENU_STAGE)
-        manager.submit_command({"type": "run_calib", "which": "all"})
-        answered: set[str] = set()
-        # ① プライムしてからタール → 10 本の線 → 計量 → 採用して ② へ
-        wait_operator(record, audio_player, LOADING_STAGE, calls=2)
-        manager.submit_command({"type": "extrude", "amount": 0.1})
-        manager.submit_command({"type": "finish"})
-        for answer in (True, 18.0, "採用して他のキャリブレーションへ進む"):
-            answer_next_prompt(record, manager, answer, answered)
-        # ② レートごとにタール → 線 → 計量。速いほど出なくなる質量を与え、採る値は手で入れる
-        for mass in (1.0, 1.9, 2.8, 3.4, 3.6, 3.7):
-            for answer in (True, mass):
-                answer_next_prompt(record, manager, answer, answered)
-        answer_next_prompt(record, manager, 3.0, answered)
-        # ③ 速度を振った線を引き、きれいに引けた最大の番号を選ぶ
-        answer_next_prompt(record, manager, "3: 6.40 mm/s", answered)
-        manager.submit_command({"type": "run_calib", "which": "finish"})
-        finish(job_backend, record)
-
-        solder = job_backend.machine_config.machine().require_solder()
-        assert solder.dispenser.rotations_per_ul == pytest.approx(48.07229)
-        assert solder.dispenser.max_dispense_rate == 3.0
-        assert solder.motion.max_fill_speed == pytest.approx(6.4)
-        assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
-
-
-@pytest.mark.slow
-class TestDispenseCharacterization:
-    @pytest.mark.parametrize(
         "scenario",
-        scenarios_of("dispense_characterization", "linearity"),
+        scenarios_of("dispense_calibration", "apply_and_remeasure"),
         ids=lambda s: s.name,
     )
-    def test_linearity(
+    def test_apply_and_remeasure(
         self,
         manager: JobManager,
         job_backend: Backend,
@@ -161,60 +155,119 @@ class TestDispenseCharacterization:
         plate_shapes: Callable[[float, float], list[Polygon]],
         scenario: Scenario,
     ):
-        """プライム → 水準ごとにタール → 点 → 計量 → 指令量 vs 実塗布量の図と CSV."""
+        """1 ラウンド目の値を反映して再計測し、2 ラウンド目で収束して反映して終える."""
         mount_camera(
             scene_camera(
                 machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
             )
         )
+        dispenser = job_backend.machine_config.machine().require_solder().dispenser
+        rpu0, c0 = dispenser.rotations_per_ul, dispenser.dispense_offset_ul
 
-        record = manager.start(
-            "dispense_characterization",
-            {
-                "measurement": "linearity",
-                "amount_min": 0.05,
-                "amount_max": 0.1,
-                "divisions": 2,
-                "spacing": "linear",
-                "min_dots": 3,
-                "max_dots": 3,
-            },
-        )
+        record = manager.start("dispense_calibration", DOT_PARAMS)
         wait_operator(record, audio_player, LOADING_STAGE)
         manager.submit_command({"type": "extrude", "amount": 0.1})
         manager.submit_command({"type": "finish"})
         answered: set[str] = set()
-        # 0.05 uL × 3 点は 0.567 mg 相当、0.1 uL × 3 点は 1.134 mg 相当
-        for answer in (True, 0.3, True, 0.9, "反映する"):
+        # ラウンド 1: 大きい点を打って M1、小さい点を打って M2（累計）。
+        # 質量を指令量に比例させず、c ≠ 0 にして offset の差し替えも G-code に表す
+        for answer in (True, 2.0, True, 2.3):
+            answer_next_prompt(record, manager, answer, answered)
+        before = _prompt_sounds(audio_player)
+        answer_next_prompt(record, manager, "反映して再計測", answered)
+        # ラウンド 2: 再びローディング。新しい値で指令どおりの質量が出る
+        polling.wait_until(
+            lambda: record.progress_stage == LOADING_STAGE
+            and _prompt_sounds(audio_player) > before,
+            timeout=60.0,
+        )
+        manager.submit_command({"type": "extrude", "amount": 0.1})
+        manager.submit_command({"type": "finish"})
+        for answer in (True, IDEAL_LARGE_MASS, True, IDEAL_TOTAL_MASS, "反映して終了"):
             answer_next_prompt(record, manager, answer, answered)
         finish(job_backend, record)
 
-        # 1 点あたり 0.3 / 3 / 3.78 と 0.9 / 3 / 3.78 uL の一次式で、実塗布 = 指令になる値
-        dispenser = job_backend.machine_config.machine().require_solder().dispenser
-        slope = (0.9 - 0.3) / 3 / 3.78 / 0.05
+        first = _expected_fit(rpu0=rpu0, c0=c0, large_mass=2.0, total_mass=2.3)
+        assert round(first.dispense_offset_ul, 6) != 0.0
+        second = _expected_fit(
+            rpu0=round(first.rotations_per_ul, 6),
+            c0=round(first.dispense_offset_ul, 6),
+            large_mass=IDEAL_LARGE_MASS,
+            total_mass=IDEAL_TOTAL_MASS,
+        )
+        assert second.converged()
         # machine.toml には 6 桁に丸めて書く
-        assert dispenser.rotations_per_ul == pytest.approx(45.783133 / slope, abs=1e-6)
-        assert dispenser.dispense_offset_ul == pytest.approx(
-            0.3 / 3 / 3.78 - slope * 0.05, abs=1e-6
+        written = job_backend.machine_config.machine().require_solder().dispenser
+        assert written.rotations_per_ul == pytest.approx(
+            second.rotations_per_ul, abs=1e-6
+        )
+        assert written.dispense_offset_ul == pytest.approx(
+            second.dispense_offset_ul, abs=1e-6
         )
 
         artifacts = job_settings.webui_data_dir / record.id
         assert record.result is not None
-        assert [a.label for a in record.result.artifacts][:2] == [
-            "指令量 vs 実塗布量",
+        assert [a.label for a in record.result.artifacts][:3] == [
             "計量結果 CSV",
+            "ラウンド 1: 指令量 vs 実塗布量",
+            "ラウンド 2: 指令量 vs 実塗布量",
         ]
-        assert (artifacts / "dispense_linearity.png").is_file()
-        csv_lines = (artifacts / "dispense_linearity.csv").read_text().splitlines()
-        assert len(csv_lines) == 3  # 見出し + 2 水準
+        assert (artifacts / "dispense_calibration_round1.png").is_file()
+        assert (artifacts / "dispense_calibration_round2.png").is_file()
+        csv_lines = (artifacts / "dispense_calibration.csv").read_text().splitlines()
+        assert len(csv_lines) == 3  # 見出し + 2 ラウンド
         assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
 
     @pytest.mark.parametrize(
         "scenario",
-        scenarios_of("dispense_characterization", "prime_delay"),
+        scenarios_of("dispense_calibration", "keep"),
         ids=lambda s: s.name,
     )
-    def test_prime_delay(
+    def test_keep(
+        self,
+        manager: JobManager,
+        job_backend: Backend,
+        job_settings: Env,
+        machine_klipper: FakeKlipper,
+        audio_player: FakeAudioPlayer,
+        mount_camera: Callable[[Camera], None],
+        plate_shapes: Callable[[float, float], list[Polygon]],
+        scenario: Scenario,
+    ):
+        """累計質量が大きい点以下なら尋ね直され、反映せず終えると machine.toml は変わらない."""
+        mount_camera(
+            scene_camera(
+                machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
+            )
+        )
+        before = job_backend.machine_config.machine().require_solder().dispenser
+
+        record = manager.start("dispense_calibration", DOT_PARAMS)
+        wait_operator(record, audio_player, LOADING_STAGE)
+        manager.submit_command({"type": "extrude", "amount": 0.1})
+        manager.submit_command({"type": "finish"})
+        answered: set[str] = set()
+        # 1 回目の累計質量（1.5 mg）は大きい点（2.0 mg）以下なので、尋ね直される
+        for answer in (True, 2.0, True, 1.5, 2.2, "反映せず終了"):
+            answer_next_prompt(record, manager, answer, answered)
+        finish(job_backend, record)
+
+        after = job_backend.machine_config.machine().require_solder().dispenser
+        assert after.rotations_per_ul == before.rotations_per_ul
+        assert after.dispense_offset_ul == before.dispense_offset_ul
+        artifacts = job_settings.webui_data_dir / record.id
+        assert (artifacts / "dispense_calibration_round1.png").is_file()
+        csv_lines = (artifacts / "dispense_calibration.csv").read_text().splitlines()
+        assert len(csv_lines) == 2  # 見出し + 1 ラウンド
+        assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
+
+
+@pytest.mark.slow
+class TestPrimeDelayCalibration:
+    @pytest.mark.parametrize(
+        "scenario", scenarios_of("prime_delay_calibration"), ids=lambda s: s.name
+    )
+    def test_select(
         self,
         manager: JobManager,
         job_backend: Backend,
@@ -232,13 +285,8 @@ class TestDispenseCharacterization:
         )
 
         record = manager.start(
-            "dispense_characterization",
-            {
-                "measurement": "prime_delay",
-                "delay_min": 0.0,
-                "delay_max": 0.02,
-                "delay_step": 0.01,
-            },
+            "prime_delay_calibration",
+            {"delay_min": 0.0, "delay_max": 0.02, "delay_step": 0.01},
         )
         wait_operator(record, audio_player, LOADING_STAGE)
         manager.submit_command({"type": "extrude", "amount": 0.1})

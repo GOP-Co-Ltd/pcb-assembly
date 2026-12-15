@@ -25,7 +25,6 @@ from pcbasm.gcode import GCode
 from pcbasm.geometry import Path, Point3d
 from pcbasm.hal import PasteDispenser, XYZStage
 from pcbasm.hal.fake import FakeKlipper
-from pcbasm.pasting.dispense_calibration.mass import rate_sweep_amount_ul
 from pcbasm.pasting.fill_sequence import FillSequence, MicroLineSequence
 from pcbasm.pasting.params import DispenseMotion
 
@@ -237,35 +236,6 @@ class TestRateCap:
         klipper = _run(_sequence(path, rate_cap=rate_cap))
 
         assert _dispense_rate(klipper) == pytest.approx(expected)
-
-    @pytest.mark.parametrize("delay", [0.0, 0.5])
-    @pytest.mark.parametrize("rate", [1.0, 4.0, 16.0])
-    def test_rate_sweep_amount_reaches_commanded_rate_at_fixed_speed(
-        self, rate: float, delay: float
-    ):
-        """吐出量キャリブ ② のレート掃引契約.
-
-        rate_cap は頭打ちにしか働かないため、固定量では r_desired = 量×速度/長
-        を超えるレートを指令しても届かない。amount = rate_sweep_amount_ul(rate, L, v) と
-        rate_cap=rate の組で、実効レート = 指令レート・実効移動速度 = v （max_dispense_rate
-        超えも掃引時は rate_cap 側が優先）を同時に満たす。
-        """
-        length, speed = 10.0, 2.0
-        sequence = FillSequence(
-            path=Path([Point3d(0.0, 0.0, 5.0), Point3d(length, 0.0, 5.0)]),
-            total_amount_ul=rate_sweep_amount_ul(
-                rate, length, speed, prime_extra_delay=delay
-            ),
-            motion=_MOTION,
-            prime_extra_delay=delay,
-            fill_speed=speed,
-            rate_cap=rate,
-        )
-
-        assert _dispense_rate(_run(sequence)) == pytest.approx(rate)
-        actual = sequence.actual_fill_speed()
-        assert actual is not None
-        assert actual.resolve(100.0) == pytest.approx(speed)
 
 
 _LINE = Path([Point3d(0.0, 0.0, 5.0), Point3d(10.0, 0.0, 5.0)])

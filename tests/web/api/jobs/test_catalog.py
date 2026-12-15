@@ -15,7 +15,6 @@ import pytest
 from tests.support.web import standalone_catalog
 from web.api.backend import Backend
 from web.api.jobs.runtime.catalog import JobCatalog
-from web.api.jobs.steps import LOADING_STAGE
 
 JOBS_BY_DOMAIN = {
     "align": (
@@ -31,7 +30,7 @@ JOBS_BY_DOMAIN = {
         "toolhead_offset",
         "nozzle_clean_test",
         "dispense_calibration",
-        "dispense_characterization",
+        "prime_delay_calibration",
         "paste_volume_calibration",
         "paste_volume_refit",
         "paste_dataset_finalize",
@@ -125,7 +124,7 @@ class TestJobList:
             ("toolhead_offset", True, True, True),
             ("nozzle_clean_test", False, True, False),
             ("dispense_calibration", False, True, True),
-            ("dispense_characterization", False, True, True),
+            ("prime_delay_calibration", False, True, True),
             ("paste_volume_calibration", False, True, True),
             ("paste_volume_refit", False, False, False),
             ("paste_dataset_finalize", False, False, False),
@@ -177,7 +176,7 @@ class TestLoadingPanel:
             "loading",
             "toolhead_offset",
             "dispense_calibration",
-            "dispense_characterization",
+            "prime_delay_calibration",
             "paste_volume_calibration",
         }
         assert all(catalog.get(name).accepts_commands for name in with_panel)
@@ -209,19 +208,13 @@ class TestLoadingPanel:
 
         assert rotating == {"loading", "paste_volume_calibration"}
 
-    def test_dispense_calibration_primes_from_the_menu_too(self, catalog: JobCatalog):
-        """吐出量キャリブはメニュー段階のプライムと ① 専用ローディング段階の両方でボタンを押せる."""
-        panel = catalog.get("dispense_calibration").loading
-
-        assert panel is not None
-        assert panel.stages == ("キャリブレーションメニュー", LOADING_STAGE)
-
 
 class TestParamGroups:
     """フォーム内のまとまり（ParamSpec.group）."""
 
     @pytest.mark.parametrize(
-        "name", ["dispense_calibration", "paste_volume_calibration"]
+        "name",
+        ["dispense_calibration", "prime_delay_calibration", "paste_volume_calibration"],
     )
     def test_calibration_forms_group_every_param(self, catalog: JobCatalog, name: str):
         """項目の多い校正ジョブのフォームは、すべての項目がどこかのまとまりに入る."""

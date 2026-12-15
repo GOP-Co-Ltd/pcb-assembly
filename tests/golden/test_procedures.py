@@ -44,10 +44,6 @@ from pcbasm.hal.fake import (
 from pcbasm.kicad import load_board
 from pcbasm.machine.park import PRESENT_TIMEOUT, park
 from pcbasm.pasting.applicator import build_applicator
-from pcbasm.pasting.dispense_calibration.lines import plan_rate_sweep, plan_speed_sweep
-from pcbasm.pasting.dispense_calibration.mass import RotationsPerUlRound
-from pcbasm.pasting.dispense_calibration.params import CalibrationParams
-from pcbasm.pasting.dispense_calibration.procedure import FlowCalibrationProcedure
 from pcbasm.pasting.fill_sequence import FillSequence, MicroLineSequence
 from pcbasm.pasting.hierarchy import PadHierarchy
 from pcbasm.pasting.nozzle_clean import clean_nozzle, resolve_nozzle_clean
@@ -429,106 +425,6 @@ class TestHeightPlane:
         _session(klipper, machine, LED_BLINKER_PCB).measure_height_plane()
 
         assert_transcript(klipper.sent, PROCEDURES / "height_plane.gcode")
-
-
-class TestFlowCalibration:
-    """吐出量キャリブレーション ①②③ の線引き（銅板の高さ計測から無効化まで）."""
-
-    @pytest.fixture
-    def params(self) -> CalibrationParams:
-        return CalibrationParams()
-
-    @pytest.fixture
-    def session(
-        self,
-        tmp_path: Path,
-        klipper: FakeKlipper,
-        machine: MachineConfig,
-        params: CalibrationParams,
-    ) -> PasteSession:
-        plate = _plate(tmp_path, params.board_width, params.board_height)
-        return _session(klipper, machine, plate)
-
-    def test_rotations_per_ul(
-        self,
-        klipper: FakeKlipper,
-        machine: MachineConfig,
-        params: CalibrationParams,
-        session: PasteSession,
-    ):
-        """① 線を引いて計量し、算出値を採用する（ディスペンサーは有効のまま）."""
-        density = machine.require_solder().paste_density
-        with FlowCalibrationProcedure(CopperPlate.measure(session)) as procedure:
-            procedure.move_to_loading_z()
-            procedure.draw_lines(
-                params.line_layout().lines, amount_ul=params.line_amount_ul
-            )
-            procedure.move_to_removal_z(params.removal_z_offset)
-            procedure.adopt(
-                RotationsPerUlRound.evaluate(
-                    mass_mg=0.9 * params.line_count * params.line_amount_ul * density,
-                    line_count=params.line_count,
-                    amount_ul=params.line_amount_ul,
-                    previous_rotations_per_ul=procedure.rotations_per_ul,
-                    density_mg_per_ul=density,
-                )
-            )
-
-        assert_transcript(klipper.sent, PROCEDURES / "flowcalib_rotations_per_ul.gcode")
-
-    def test_max_dispense_rate(
-        self,
-        klipper: FakeKlipper,
-        machine: MachineConfig,
-        params: CalibrationParams,
-        session: PasteSession,
-    ):
-        """② レートごとに 1 本引いては退避する."""
-        fill_speed = machine.require_solder().motion.max_fill_speed
-        points, error = plan_rate_sweep(params, fill_speed=fill_speed)
-        assert points is not None, error
-
-        with FlowCalibrationProcedure(CopperPlate.measure(session)) as procedure:
-            procedure.applicator.retract()
-            for point in points:
-                procedure.draw_lines(
-                    [(point.start, point.end)],
-                    amount_ul=point.amount_ul,
-                    fill_speed=fill_speed,
-                    rate_cap=point.rate,
-                    retract=False,
-                )
-                procedure.move_to_removal_z(params.removal_z_offset)
-
-        assert_transcript(
-            klipper.sent, PROCEDURES / "flowcalib_max_dispense_rate.gcode"
-        )
-
-    def test_max_fill_speed(
-        self,
-        klipper: FakeKlipper,
-        machine: MachineConfig,
-        params: CalibrationParams,
-        session: PasteSession,
-    ):
-        """③ 速度ごとに同じ量の線を、吐出レートの頭打ち無しで引く."""
-        solder = machine.require_solder()
-        sweep, error = plan_speed_sweep(
-            params,
-            ul_per_mm2=solder.defaults.ul_per_mm2,
-            bead_width=solder.nozzle.diameter * solder.defaults.bead_width_factor,
-        )
-        assert sweep is not None, error
-
-        with FlowCalibrationProcedure(CopperPlate.measure(session)) as procedure:
-            procedure.draw_lines(
-                [(point.start, point.end) for point in sweep.points],
-                amount_ul=sweep.total_amount_ul,
-                fill_speed=[point.fill_speed for point in sweep.points],
-                rate_cap=math.inf,
-            )
-
-        assert_transcript(klipper.sent, PROCEDURES / "flowcalib_max_fill_speed.gcode")
 
 
 class TestPasteDataset:

@@ -346,7 +346,7 @@ class TestAdoptRotationsPerUl:
     """adopt_rotations_per_ul は applicator を作り直さずに吐出係数を差し替える."""
 
     def test_adopt_rotations_per_ul_changes_the_dispensed_distance(self, klipper):
-        """運転時補正と吐出量キャリブレーション ① が以降の吐出へ新係数を効かせる入口."""
+        """運転時補正と吐出量の校正が以降の吐出へ新係数を効かせる入口."""
         applicator = _applicator(klipper)
 
         applicator.adopt_rotations_per_ul(90.0)
@@ -362,6 +362,34 @@ class TestAdoptRotationsPerUl:
         klipper.clear_sent()
 
         applicator.adopt_rotations_per_ul(90.0)
+
+        assert klipper.sent == ()
+
+
+class TestAdoptDispenseOffset:
+    """adopt_dispense_offset_ul は applicator を作り直さずに 1 回の吐出のずれを差し替える."""
+
+    def test_initial_value_mirrors_config(self, klipper):
+        assert _applicator(klipper).dispense_offset_ul == 0.0
+
+    def test_adopted_offset_reduces_the_pushed_amount(self, klipper):
+        applicator = _applicator(klipper)
+        point = Point2d(1.0, 2.0)
+
+        before = applicator.deposit_at(point, amount_ul=0.1, transform=Identity())
+        applicator.adopt_dispense_offset_ul(0.03)
+        after = applicator.deposit_at(point, amount_ul=0.1, transform=Identity())
+
+        assert applicator.dispense_offset_ul == pytest.approx(0.03)
+        assert after.sequences[0].rotations == pytest.approx(
+            before.sequences[0].rotations * 0.07 / 0.1
+        )
+
+    def test_does_not_cycle_the_dispenser(self, klipper):
+        applicator = _applicator(klipper)
+        klipper.clear_sent()
+
+        applicator.adopt_dispense_offset_ul(0.03)
 
         assert klipper.sent == ()
 
@@ -436,7 +464,7 @@ class TestDrawLine:
         assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 2.0])
 
     def test_fill_speed_override_exceeds_config_default(self, applicator):
-        # ③ 速度スイープの肝: per-line の fill_speed 上書きで既定（2.0）を超える速度を出す。
+        # per-line の fill_speed 上書きで既定（2.0）を超える速度を出す。
         execution = applicator.draw_line(
             Point2d(0.0, 0.0),
             Point2d(10.0, 0.0),

@@ -1,17 +1,11 @@
-"""dispense_calibration.lines（段ずらしレイアウトと掃引点の計画）のテスト."""
+"""dispense_calibration.layout（段ずらしレイアウトと点格子）のテスト."""
 
 from typing import Any
 
 import pytest
 
 from pcbasm.geometry import Point2d
-from pcbasm.pasting.dispense_calibration.lines import (
-    LineLayout,
-    plan_rate_sweep,
-    plan_speed_sweep,
-)
-from pcbasm.pasting.dispense_calibration.mass import slot_area
-from pcbasm.pasting.dispense_calibration.params import CalibrationParams
+from pcbasm.pasting.dispense_calibration.layout import DotGrid, LineLayout
 
 
 def _layout(**kwargs: Any) -> LineLayout:
@@ -128,88 +122,30 @@ class TestLineLayoutValidate:
         assert "調整してください" in message
 
 
-class TestPlanRateSweep:
-    """② レート掃引点（専用の線位置付き）."""
+class TestDotGrid:
+    """銅板の描画領域に等間隔で並べる点格子（行ごとに折り返す）."""
 
-    def test_points_follow_schedule_and_layout(self):
-        params = CalibrationParams(
-            rate_min=1.0, rate_max=3.0, rate_divisions=3, line_length=10.0
-        )
+    def test_capacity_from_usable_area(self):
+        grid = DotGrid(board_width=40.0, board_height=20.0, pitch=2.0, margin=5.0)
 
-        points, message = plan_rate_sweep(params, fill_speed=2.0)
+        assert grid.columns == 16  # (40 - 10) / 2 + 1
+        assert grid.rows == 6  # (20 - 10) / 2 + 1
+        assert grid.capacity == 96
 
-        assert message is None
-        assert points is not None
-        assert [p.index for p in points] == [0, 1, 2]
-        assert [p.rate for p in points] == pytest.approx([1.0, 2.0, 3.0])
-        # 吐出量 = rate × 線長 / 速度
-        assert [p.amount_ul for p in points] == pytest.approx([5.0, 10.0, 15.0])
-        layout = params.line_layout(3)
-        assert [(p.start, p.end) for p in points] == list(layout.lines)
+    def test_points_snake_row_by_row(self):
+        grid = DotGrid(board_width=14.0, board_height=14.0, pitch=2.0, margin=5.0)
+        # 描画領域 4x4 → 3 列 × 3 行
 
-    def test_uses_divisions_not_line_count_for_layout(self):
-        params = CalibrationParams(line_count=1, rate_divisions=4)
+        assert [grid.point(i) for i in range(6)] == [
+            Point2d(5.0, 5.0),
+            Point2d(7.0, 5.0),
+            Point2d(9.0, 5.0),
+            Point2d(9.0, 7.0),
+            Point2d(7.0, 7.0),
+            Point2d(5.0, 7.0),
+        ]
 
-        points, _ = plan_rate_sweep(params, fill_speed=2.0)
-
-        assert points is not None
-        assert len(points) == 4
-        assert len({p.start for p in points}) == 4
-
-    def test_empty_schedule_reports_reason(self):
-        params = CalibrationParams(rate_min=5.0, rate_max=1.0)
-
-        points, message = plan_rate_sweep(params, fill_speed=2.0)
-
-        assert points is None
-        assert message is not None
-        assert "吐出レート列" in message
-
-    def test_layout_overflow_reports_capacity(self):
-        params = CalibrationParams(rate_divisions=23, row_pitch=3.0)
-
-        points, message = plan_rate_sweep(params, fill_speed=2.0)
-
-        assert points is None
-        assert message is not None
-        assert "最大 22 本" in message
-
-
-class TestPlanSpeedSweep:
-    """③ 速度掃引点（実塗布同等の総量で固定）."""
-
-    def test_points_follow_schedule_and_share_amount(self):
-        params = CalibrationParams(
-            speed_min=1.0, speed_max=5.0, speed_divisions=5, line_length=10.0
-        )
-
-        sweep, message = plan_speed_sweep(params, ul_per_mm2=0.05, bead_width=0.4)
-
-        assert message is None
-        assert sweep is not None
-        assert [p.fill_speed for p in sweep.points] == pytest.approx(
-            [1.0, 2.0, 3.0, 4.0, 5.0]
-        )
-        assert sweep.total_amount_ul == pytest.approx(0.05 * slot_area(10.0, 0.4))
-        assert all(p.amount_ul == sweep.total_amount_ul for p in sweep.points)
-        assert [(p.start, p.end) for p in sweep.points] == list(
-            params.line_layout(5).lines
-        )
-
-    def test_empty_schedule_reports_reason(self):
-        params = CalibrationParams(speed_min=0.0)
-
-        sweep, message = plan_speed_sweep(params, ul_per_mm2=0.05, bead_width=0.4)
-
-        assert sweep is None
-        assert message is not None
-        assert "塗布速度列" in message
-
-    def test_layout_overflow_reports_capacity(self):
-        params = CalibrationParams(speed_divisions=23, row_pitch=3.0)
-
-        sweep, message = plan_speed_sweep(params, ul_per_mm2=0.05, bead_width=0.4)
-
-        assert sweep is None
-        assert message is not None
-        assert "最大 22 本" in message
+    def test_out_of_range_index_raises(self):
+        grid = DotGrid(board_width=14.0, board_height=14.0, pitch=2.0, margin=5.0)
+        with pytest.raises(IndexError):
+            grid.point(grid.capacity)

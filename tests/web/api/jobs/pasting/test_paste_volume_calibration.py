@@ -110,7 +110,7 @@ class TestPasteDatasetCollectionPreflight:
         wait_until(lambda: record.pending_prompt is not None, timeout=60.0)
         first = record.pending_prompt
         assert first is not None
-        assert "吐出量キャリブレーション" in first[1].message
+        assert "吐出量の校正" in first[1].message
         manager.respond_prompt(first[0], True)
 
         wait_until(

@@ -84,23 +84,20 @@ class TestPastingParams:
         definition = default.get("dispense_calibration")
         params = {spec.name: spec for spec in definition.params}
 
-        # 銅板は開始時に 1 回生成するため board 寸法はキャリブ後固定。
-        for fixed in ("board_width", "board_height"):
+        # 銅板は開始時に 1 回生成するため board 寸法と、ローディング既定量は固定。
+        for fixed in ("board_width", "board_height", "loading_amount"):
             assert params[fixed].runtime_editable is False
 
-        # 線設定・計量退避・②③ のスケジュールは実行中に変更可。
+        # 点の設定・計量退避は実行中に変更可（次のラウンドから効く）。
         assert definition.runtime_params == (
-            "line_length",
-            "line_count",
-            "line_amount",
-            "row_pitch",
+            "dot_pitch",
             "removal_z_offset",
-            "rate_min",
-            "rate_max",
-            "rate_divisions",
-            "speed_min",
-            "speed_max",
-            "speed_divisions",
+            "large_amount",
+            "large_dot_count",
+            "large_paste_height",
+            "small_amount",
+            "small_dot_count",
+            "small_paste_height",
         )
 
     def test_loading_position_axes_are_optional_and_not_persisted(

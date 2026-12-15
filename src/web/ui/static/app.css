@@ -2268,7 +2268,6 @@ h2 {
   border-top: 1px solid var(--line);
 }
 
-.calibration-menu,
 .loading-mass-calibration {
   display: grid;
   gap: 0.55rem;
@@ -2279,24 +2278,6 @@ h2 {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-}
-
-.calibration-menu-hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.calibration-menu-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.calibration-menu-finish {
-  display: flex;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--line);
 }
 
 .loading-mass-calibration h3 {

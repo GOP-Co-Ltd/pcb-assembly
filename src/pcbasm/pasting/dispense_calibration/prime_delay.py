@@ -4,7 +4,7 @@ prime してからノズルの先にペーストが出てくるまでには遅�
 その間ヘッドを線の始点に留めて押し出し続ける時間である。短いと始点が欠け、長いと始点が盛り上がる。
 
 delay を少しずつ変えた線を並べて引き、始点が盛り上がり始める手前の delay を目視で選ぶ。
-HAL には触れない純粋な計画のみ。線を引いて選ばせる手順は web ジョブ ``dispense_characterization`` が担う。
+HAL には触れない純粋な計画のみ。線を引いて選ばせる手順は web ジョブ ``prime_delay_calibration`` が担う。
 """
 
 from __future__ import annotations
@@ -16,18 +16,19 @@ from typing import Any, Self
 import attrs
 
 from pcbasm.geometry import Point2d
-from pcbasm.pasting.dispense_calibration.lines import LineLayout
-from pcbasm.pasting.dispense_calibration.mass import speed_sweep_amount_ul
+from pcbasm.pasting.dispense_calibration.layout import LineLayout
+from pcbasm.pasting.dispense_calibration.mass import area_equivalent_amount_ul
 from pcbasm.pasting.dispense_calibration.params import LAYOUT_MARGIN_MM
 
 # 刻みの個数を数えるとき、ちょうど割り切れる範囲が浮動小数点誤差で 1 点失われないための許容
 _STEP_EPSILON = 1e-9
 # 列の値を丸める桁（ログと選択肢に出す値に浮動小数点誤差を残さない）
 _DIGITS = 6
-# PrimeDelayParams の属性名とフォームのキーが同じもの（board_* は線形性と共有する）
+# PrimeDelayParams の属性名とフォームのキーが同じもの
 _FIELDS = (
     "board_width",
     "board_height",
+    "removal_z_offset",
     "delay_min",
     "delay_max",
     "delay_step",
@@ -60,6 +61,7 @@ class PrimeDelayParams:
     Attributes:
         board_width: 銅板幅 [mm]
         board_height: 銅板高さ [mm]
+        removal_z_offset: 計量退避 Z オフセット [mm]（z_max から引く量。0 で全退避）
         delay_min: delay の最小 [sec]
         delay_max: delay の最大 [sec]
         delay_step: delay の刻み [sec]
@@ -69,6 +71,7 @@ class PrimeDelayParams:
 
     board_width: float = 40.0
     board_height: float = 40.0
+    removal_z_offset: float = 0.0
     delay_min: float = 0.0
     delay_max: float = 0.3
     delay_step: float = 0.01
@@ -164,7 +167,7 @@ def plan_prime_delay_sweep(
                     zip(delays, layout.lines, strict=True)
                 )
             ),
-            amount_ul=speed_sweep_amount_ul(
+            amount_ul=area_equivalent_amount_ul(
                 params.delay_line_length, bead_width, ul_per_mm2
             ),
         ),

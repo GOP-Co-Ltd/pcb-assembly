@@ -173,10 +173,15 @@ class PasteApplicator:
         """現在の μL → 回転数の係数 [rev/μL]（:meth:`adopt_rotations_per_ul` 後はその値）."""
         return self._dispenser.rotations_per_ul
 
+    @property
+    def dispense_offset_ul(self) -> float:
+        """現在の 1 回の吐出のずれ [μL]（:meth:`adopt_dispense_offset_ul` 後はその値）."""
+        return self._motion.dispense_offset_ul
+
     def adopt_rotations_per_ul(self, rotations_per_ul: float) -> None:
         """運転中に μL → 回転数の換算係数を差し替える.
 
-        運転時補正と吐出量キャリブレーション ① が、求めた係数を以降の吐出へ適用する唯一の入口。
+        運転時補正と吐出量の校正が、求めた係数を以降の吐出へ適用する唯一の入口。
         ``with`` を抜けずに差し替えるので AirPump の OFF→ON が入らない。
         """
         logger.info(
@@ -185,6 +190,18 @@ class PasteApplicator:
             rotations_per_ul,
         )
         self._dispenser.set_rotations_per_ul(rotations_per_ul)
+
+    def adopt_dispense_offset_ul(self, dispense_offset_ul: float) -> None:
+        """運転中に 1 回の吐出のずれを差し替える（吐出量の校正が求めた値を以降の吐出へ適用する）.
+
+        ``with`` を抜けずに差し替えるので AirPump の OFF→ON が入らない。
+        """
+        logger.info(
+            "dispense_offset_ul を差し替え: %.6f → %.6f uL",
+            self._motion.dispense_offset_ul,
+            dispense_offset_ul,
+        )
+        self._motion = attrs.evolve(self._motion, dispense_offset_ul=dispense_offset_ul)
 
     def __enter__(self) -> Self:
         """ディスペンサーを有効化する（AirPump ON + Stepper Enable）."""
