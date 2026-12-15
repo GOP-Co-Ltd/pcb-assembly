@@ -21,6 +21,7 @@ from pcbasm.hal import XYZStage
 from pcbasm.hal.fake import FAKE_PRINTER_CONFIG, FakeKlipper
 from pcbasm.pasting.dispense_calibration.mass import RotationsPerUlRound
 from pcbasm.pasting.dispense_calibration.procedure import FlowCalibrationProcedure
+from pcbasm.pasting.fill_path import paste_height_mm
 from pcbasm.pasting.plate import CopperPlate
 from pcbasm.pasting.session import PasteSession
 from tests.support.paths import MINIMAL_MACHINE_TOML
@@ -100,6 +101,11 @@ def _dispense_accels_ul_s2(
         _move_param(move, "ACCEL") / ROTATION_DISTANCE / rotations_per_ul
         for move in _dispense_moves(klipper)
     ]
+
+
+def _lowest_z(klipper: FakeKlipper) -> float:
+    """送信された G1 の Z の最小（平らな銅板では塗布高さに当たる）."""
+    return min(m["z"] for m in klipper.g1_moves() if "z" in m)
 
 
 @pytest.fixture
@@ -341,3 +347,15 @@ class TestDepositDots:
             procedure.deposit_dots(self.POINTS, amount_ul=0.02, checkpoint=seen.append)
 
         assert seen == [0, 1, 2]
+
+    def test_paste_height_overrides_machine_default(self, procedure, klipper):
+        default = paste_height_mm(procedure.applicator.default_params)
+        with procedure:
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+            default_z = _lowest_z(klipper)
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02, paste_height=0.05)
+            lowered_z = _lowest_z(klipper)
+
+        assert lowered_z - default_z == pytest.approx(0.05 - default)

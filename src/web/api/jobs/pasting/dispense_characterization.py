@@ -137,6 +137,24 @@ def register(catalog: JobCatalog) -> None:
             group=_LEVELS,
         ),
         ParamSpec(
+            "height_min",
+            "塗布高さ（最小量）",
+            "float",
+            _LINEARITY.height_min,
+            unit="mm",
+            help="指令量が最小の水準を打つ高さ。間の水準は水準の間隔に沿って補間する",
+            group=_LEVELS,
+        ),
+        ParamSpec(
+            "height_max",
+            "塗布高さ（最大量）",
+            "float",
+            _LINEARITY.height_max,
+            unit="mm",
+            help="指令量が最大の水準を打つ高さ",
+            group=_LEVELS,
+        ),
+        ParamSpec(
             "target_mass_mg",
             "目標質量",
             "float",
@@ -326,6 +344,7 @@ def _measure_linearity(
     for level in levels:
         ctx.log(
             f"水準 {level.index + 1}: {level.amount_ul:.4f} uL × {level.dot_count} 点"
+            f"（高さ {level.paste_height:.3f} mm）"
         )
     procedure.applicator.retract()
     result = LinearityResult(
@@ -348,7 +367,10 @@ def _measure_linearity(
             )
 
         procedure.deposit_dots(
-            level.points, amount_ul=level.amount_ul, checkpoint=checkpoint
+            level.points,
+            amount_ul=level.amount_ul,
+            paste_height=level.paste_height,
+            checkpoint=checkpoint,
         )
         ctx.log(
             f"ヘッドを退避 Z={procedure.removal_z(params.removal_z_offset):.3f} へ"
@@ -368,6 +390,7 @@ def _measure_linearity(
             dot_count=level.dot_count,
             mass_mg=mass,
             density_mg_per_ul=density,
+            paste_height=level.paste_height,
         )
         ctx.log(
             f"{position} 指令 {measurement.amount_ul:.4f} uL/点 → 実測 "

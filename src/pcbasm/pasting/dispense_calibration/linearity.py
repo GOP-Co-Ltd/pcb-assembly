@@ -43,6 +43,8 @@ class LinearityParams:
         amount_max: 1 点あたりの指令量の最大 [μL]
         divisions: 指令量の水準数
         spacing: 水準の間隔（``log`` は微小量側を密に取る）
+        height_min: 指令量が最小の水準を打つ塗布高さ [mm]（基板表面からのノズル高さ）
+        height_max: 指令量が最大の水準を打つ塗布高さ [mm]。間の水準は ``spacing`` の軸で補間する
         target_mass_mg: 1 水準で打つ点の合計の目標質量 [mg]（点数の自動算出に使う）
         min_dots: 1 水準の点数の下限
         max_dots: 1 水準の点数の上限
@@ -58,6 +60,8 @@ class LinearityParams:
     spacing: Spacing = attrs.field(
         default="log", validator=attrs.validators.in_(SPACINGS)
     )
+    height_min: float = 0.1
+    height_max: float = 0.3
     target_mass_mg: float = 3.0
     min_dots: int = 10
     max_dots: int = 200
@@ -180,11 +184,13 @@ class LinearityLevel:
     Attributes:
         index: 水準の順番（0 始まり）
         amount_ul: 1 点あたりの指令量 [μL]
+        paste_height: 塗布高さ [mm]
         points: 点の位置（board 座標）
     """
 
     index: int
     amount_ul: float
+    paste_height: float
     points: tuple[Point2d, ...]
 
     @property
@@ -196,14 +202,15 @@ class LinearityLevel:
 def plan_linearity(
     params: LinearityParams, *, density: float
 ) -> tuple[tuple[LinearityLevel, ...] | None, str | None]:
-    """水準ごとの点数を決め、格子上の連続した点を割り当てる.
+    """水準ごとの点数と塗布高さを決め、格子上の連続した点を割り当てる.
 
     Args:
         params: 指令量の範囲・点数の決め方・銅板寸法
         density: はんだペースト密度 [mg/μL]
 
     Returns:
-        ``(levels, None)`` または ``(None, 理由)``（水準列が空 / 点が銅板に収まらない）
+        ``(levels, None)`` または ``(None, 理由)``（水準列が空 / 塗布高さが 0 以下 /
+        点が銅板に収まらない）
     """
     amounts = params.amounts
     if not amounts:
@@ -211,6 +218,9 @@ def plan_linearity(
             None,
             "指令量の水準列が生成できません（最小 / 最大 / 水準数を確認してください）",
         )
+    if params.height_min <= 0.0 or params.height_max <= 0.0:
+        return None, "塗布高さは 0 より大きくしてください"
+    heights = _interpolate(params.height_min, params.height_max, len(amounts))
     counts = [
         dot_count_for(
             amount,
@@ -231,11 +241,25 @@ def plan_linearity(
         )
     levels: list[LinearityLevel] = []
     start = 0
-    for index, (amount, count) in enumerate(zip(amounts, counts, strict=True)):
+    for index, (amount, height, count) in enumerate(
+        zip(amounts, heights, counts, strict=True)
+    ):
         points = tuple(grid.point(i) for i in range(start, start + count))
-        levels.append(LinearityLevel(index=index, amount_ul=amount, points=points))
+        levels.append(
+            LinearityLevel(
+                index=index, amount_ul=amount, paste_height=height, points=points
+            )
+        )
         start += count
     return tuple(levels), None
+
+
+def _interpolate(first: float, last: float, count: int) -> tuple[float, ...]:
+    """``first`` から ``last`` まで、番号に対して等間隔な ``count`` 個の列（1 個なら ``first``）."""
+    if count == 1:
+        return (first,)
+    step = (last - first) / (count - 1)
+    return tuple(first + step * i for i in range(count))
 
 
 @attrs.frozen
@@ -247,12 +271,14 @@ class LinearityMeasurement:
         dot_count: 打った点の数
         mass_mg: 全点の合計質量 [mg]
         density_mg_per_ul: はんだペースト密度 [mg/μL]
+        paste_height: 点を打った塗布高さ [mm]
     """
 
     amount_ul: float = attrs.field(validator=attrs.validators.gt(0.0))
     dot_count: int = attrs.field(validator=attrs.validators.ge(1))
     mass_mg: float = attrs.field(validator=attrs.validators.ge(0.0))
     density_mg_per_ul: float = attrs.field(validator=attrs.validators.gt(0.0))
+    paste_height: float
 
     @property
     def measured_ul_per_dot(self) -> float:
@@ -311,6 +337,7 @@ class LinearityResult:
                     "mass_mg",
                     "measured_ul_per_dot",
                     "efficiency",
+                    "paste_height_mm",
                 )
             )
             for m in self.measurements:
@@ -322,6 +349,7 @@ class LinearityResult:
                         f"{m.mass_mg:.6g}",
                         f"{m.measured_ul_per_dot:.6g}",
                         f"{m.efficiency:.6g}",
+                        f"{m.paste_height:.6g}",
                     )
                 )
 

@@ -13,6 +13,8 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Self, cast
 
+import attrs
+
 from pcbasm.gcode import GCode
 from pcbasm.geometry import Point2d, Transform
 from pcbasm.pasting.applicator import DispenseExecution, PasteApplicator
@@ -144,24 +146,30 @@ class FlowCalibrationProcedure:
         points: Sequence[Point2d],
         *,
         amount_ul: float,
+        paste_height: float | None = None,
         checkpoint: Callable[[int], None] | None = None,
     ) -> tuple[DispenseExecution, ...]:
         """各点へ ``amount_ul`` ずつ点塗布する（ブロッキング）.
 
         各点は machine 既定の塗布パラメータで prime → 吐出 → retract する（実際の点塗布と同じ）。
+        ``paste_height`` を渡すと塗布高さだけを置き換える。
         先頭の retract は行わない。最初の呼び出しの前に呼び出し側が 1 回 retract する。
 
         Args:
             points: 点の位置（``transform`` 適用前の board 座標）
             amount_ul: 1 点あたりの塗布量 [μL]
+            paste_height: 塗布高さ [mm]（``None`` で machine 既定）
             checkpoint: 各点を打つ直前に点番号（0 始まり）で呼ぶコールバック
         """
+        params = self._applicator.default_params
+        if paste_height is not None:
+            params = attrs.evolve(params, paste_height=paste_height)
         executions: list[DispenseExecution] = []
         for index, point in enumerate(points):
             if checkpoint is not None:
                 checkpoint(index)
             result = self._applicator.deposit_at(
-                point, amount_ul=amount_ul, transform=self._transform
+                point, amount_ul=amount_ul, transform=self._transform, params=params
             )
             executions.extend(result.sequences)
         return tuple(executions)

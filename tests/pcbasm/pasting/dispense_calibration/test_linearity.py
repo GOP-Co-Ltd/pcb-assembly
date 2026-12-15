@@ -14,6 +14,7 @@ from pcbasm.pasting.dispense_calibration.linearity import (
     LinearityMeasurement,
     LinearityParams,
     LinearityResult,
+    Spacing,
     dot_count_for,
     plan_linearity,
 )
@@ -147,6 +148,46 @@ class TestPlanLinearity:
         assert levels[0].points == tuple(grid.point(i) for i in range(10))
         assert levels[1].points == tuple(grid.point(i) for i in range(10, 15))
 
+    @pytest.mark.parametrize("spacing", ["log", "linear"])
+    def test_heights_interpolate_along_the_level_spacing(self, spacing: Spacing):
+        # 高さは水準の番号で等間隔に補間する（指令量の間隔と同じ軸での補間）
+        params = LinearityParams(
+            amount_min=0.01,
+            amount_max=0.09,
+            divisions=3,
+            spacing=spacing,
+            height_min=0.1,
+            height_max=0.3,
+            min_dots=1,
+            max_dots=1,
+        )
+
+        levels, _ = plan_linearity(params, density=DENSITY)
+
+        assert levels is not None
+        assert [level.paste_height for level in levels] == pytest.approx(
+            [0.1, 0.2, 0.3]
+        )
+
+    def test_single_level_uses_height_min(self):
+        params = LinearityParams(divisions=1, height_min=0.1, height_max=0.3)
+
+        levels, _ = plan_linearity(params, density=DENSITY)
+
+        assert levels is not None
+        assert [level.paste_height for level in levels] == pytest.approx([0.1])
+
+    @pytest.mark.parametrize(("height_min", "height_max"), [(0.0, 0.3), (0.1, -0.1)])
+    def test_non_positive_height_returns_message(
+        self, height_min: float, height_max: float
+    ):
+        params = LinearityParams(height_min=height_min, height_max=height_max)
+
+        levels, message = plan_linearity(params, density=DENSITY)
+
+        assert levels is None
+        assert message is not None
+
     def test_too_many_dots_returns_message(self):
         params = LinearityParams(
             board_width=14.0,
@@ -178,7 +219,11 @@ class TestLinearityMeasurement:
 
     def test_per_dot_volume_and_efficiency(self):
         measurement = LinearityMeasurement(
-            amount_ul=0.01, dot_count=100, mass_mg=2.0, density_mg_per_ul=DENSITY
+            amount_ul=0.01,
+            dot_count=100,
+            mass_mg=2.0,
+            density_mg_per_ul=DENSITY,
+            paste_height=0.1,
         )
 
         assert measurement.measured_ul_per_dot == pytest.approx(0.005)
@@ -186,7 +231,11 @@ class TestLinearityMeasurement:
 
     def test_zero_mass_is_allowed(self):
         measurement = LinearityMeasurement(
-            amount_ul=0.01, dot_count=100, mass_mg=0.0, density_mg_per_ul=DENSITY
+            amount_ul=0.01,
+            dot_count=100,
+            mass_mg=0.0,
+            density_mg_per_ul=DENSITY,
+            paste_height=0.1,
         )
         assert measurement.efficiency == 0.0
 
@@ -197,6 +246,7 @@ def _measurement(amount_ul: float, per_dot_ul: float) -> LinearityMeasurement:
         dot_count=10,
         mass_mg=per_dot_ul * 10 * DENSITY,
         density_mg_per_ul=DENSITY,
+        paste_height=0.25,
     )
 
 
@@ -254,6 +304,7 @@ class TestLinearityResult:
         assert float(row["mass_mg"]) == pytest.approx(3.2)
         assert float(row["measured_ul_per_dot"]) == pytest.approx(0.08)
         assert float(row["efficiency"]) == pytest.approx(0.8)
+        assert float(row["paste_height_mm"]) == pytest.approx(0.25)
 
 
 class TestRenderLinearity:
