@@ -254,35 +254,14 @@ class TestServices:
             "enable --now pcbasm-ui.service",
         ]
 
-    @pytest.mark.parametrize(
-        ("args", "units"),
-        [
-            (("all", "restart"), ["pcbasm-api.service", "pcbasm-ui.service"]),
-            (("restart",), ["pcbasm-api.service", "pcbasm-ui.service"]),
-            (("ui", "restart"), ["pcbasm-ui.service"]),
-        ],
-    )
-    def test_restart_restarts_unchanged_units(
-        self, host: Host, args: tuple[str, ...], units: list[str]
-    ):
-        env = host.env()
-        run(INSTALL, "services", env=env)
-        installed = host.files()
-        host.log.unlink()
-
-        result = run(INSTALL, "services", *args, env=env)
-
-        assert result.returncode == 0, result.stderr
-        assert host.files() == installed
-        assert host.calls() == [
-            call for unit in units for call in (f"enable {unit}", f"restart {unit}")
-        ]
-
-    def test_unknown_option_touches_nothing(self, host: Host):
-        result = run(INSTALL, "services", "all", "reload", env=host.env())
+    @pytest.mark.parametrize("args", [("all", "restart"), ("restart",)])
+    def test_restart_option_is_gone(self, host: Host, args: tuple[str, ...]):
+        """再起動は `make restart` が持つ."""
+        result = run(INSTALL, "services", *args, env=host.env())
 
         assert result.returncode != 0
-        assert "restart" in result.stderr
+        assert host.files() == {}
+        assert host.calls() == []
         assert host.files() == {}
         assert host.calls() == []
 
@@ -316,7 +295,7 @@ class TestServices:
         env = host.env()
         run(INSTALL, "services", env=env)
 
-        run(INSTALL, "services", "ui", "restart", env=env)
+        run(INSTALL, "services", "ui", env=env)
 
         assert host.files()["pcbasm-packages"] == expected_helper("machine")
 
@@ -332,6 +311,44 @@ class TestServices:
 
         assert result.returncode != 0
         assert host.files() == {}
+        assert host.calls() == []
+
+
+class TestMakeRestart:
+    """`make restart`: 設置済みの unit だけを再起動する（作業ツリーの変更を読み込ませる）."""
+
+    def restart(self, host: Host) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["make", "restart"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            env=os.environ | host.env(),
+            timeout=30,
+        )
+
+    @pytest.mark.parametrize(
+        "units",
+        [
+            ["pcbasm-api.service", "pcbasm-ui.service"],
+            ["pcbasm-api.service"],
+            ["pcbasm-ui.service"],
+        ],
+    )
+    def test_restarts_the_installed_units(self, host: Host, units: list[str]):
+        host.env()
+        for unit in units:
+            (host.units / unit).write_text("[Service]\n")
+
+        result = self.restart(host)
+
+        assert result.returncode == 0, result.stderr
+        assert host.calls() == [f"restart {' '.join(units)}"]
+
+    def test_fails_without_installed_units(self, host: Host):
+        result = self.restart(host)
+
+        assert result.returncode != 0
         assert host.calls() == []
 
 
