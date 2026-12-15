@@ -38,10 +38,9 @@ Usage: $(basename "$0") [--ui-only] [<段> [引数]]
   firmware [種類]    MCU firmware をビルドして BTT SKR Pico に書き込む（deploy/firmware.sh）。
                      種類は klipper（はんだ塗布機）か pnp-motion（部品実装機）。省くと選ぶ（スキップもできる）
   machine            deploy/templates/ から config/machine.toml と printer.cfg を置く
-  services [対象] [restart]
-                     systemd unit（api / ui / all。既定 all）と、更新用の apt 同期スクリプト・sudoers を
+  services [対象]    systemd unit（api / ui / all。既定 all）と、更新用の apt 同期スクリプト・sudoers を
                      設置して起動する。
-                     unit が変わらなければ再起動しない。restart を付けると変わらなくても再起動する
+                     unit が変わらなければ再起動しない（変わらなくても再起動するには make restart）
   render <対象>      api / ui の unit、または sudoers を標準出力に描く（systemd に触らない）
 EOF
 }
@@ -273,19 +272,13 @@ render_sudoers() {
     fill "${DEPLOY_DIR}/sudoers" "USER=$(id -un)"
 }
 
-# unit が変わったとき、または restart を指定したときだけ再起動する（どちらでもなければ起動を確かめるだけ）
+# unit が変わったときだけ再起動する（変わらなければ起動を確かめるだけ）
 install_unit() {
-    local target="$1" restart="$2" name="pcbasm-$1.service" tmp
+    local target="$1" name="pcbasm-$1.service" tmp
     tmp="$(mktemp)"
     render_unit "${target}" >"${tmp}"
     if cmp -s "${tmp}" "${SYSTEMD_UNIT_DIR}/${name}"; then
         rm -f "${tmp}"
-        if [ "${restart}" = true ]; then
-            ${SUDO} systemctl enable "${name}"
-            ${SUDO} systemctl restart "${name}"
-            echo "${name} は最新です。再起動しました。"
-            return
-        fi
         ${SUDO} systemctl enable --now "${name}"
         echo "${name} は最新です。"
         return
@@ -349,24 +342,16 @@ install_sudoers() {
 }
 
 stage_services() {
-    local default=all targets target restart=false
+    local default=all targets target
     [ "${UI_ONLY}" = false ] || default=ui
-    # 引数は [対象] [restart]。restart だけでも受け付ける（対象は既定）
-    if [ "${1:-}" = restart ]; then
-        set -- "${default}" restart
-    fi
-    case "${2:-}" in
-        "") ;;
-        restart) restart=true ;;
-        *) die "不正な引数: $2（restart のみ）" ;;
-    esac
+    [ "$#" -le 1 ] || die "不正な引数: ${*:2}（再起動は make restart）"
     targets="$(resolve_targets "${1:-${default}}")"
     require_non_root
     require_command systemctl
     require_command make
     require_command uv
     for target in ${targets}; do
-        install_unit "${target}" "${restart}"
+        install_unit "${target}"
     done
     install_packages_helper
     install_sudoers
