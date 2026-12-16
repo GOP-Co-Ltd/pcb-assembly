@@ -5,8 +5,6 @@
 - POST /api/jobs/{name} → 201 {"job": JobSummary} / 404 / 400 / 409
 - GET /api/jobs/current → {"job": JobSummary | null}（WS 再接続時の同期用）
 - POST /api/jobs/current/abort → 200 {"aborted": true} / 409
-- POST /api/jobs/last/apply → 200 {"applied": {...}}（machine.toml へ書込・
-  コメント保持）/ 409、POST /api/jobs/last/discard → 200（冪等）
 - WS /api/jobs/ws: job_status / log / progress / prompt / prompt_resolved /
   state_changed / error、クライアント → respond_prompt
   （クライアント → command / abort の配線は ``test_session.py`` が担保）
@@ -48,8 +46,6 @@ from web.api.jobs.runtime.catalog import ParamSpec
 from web.api.jobs.runtime.context import JobContext
 from web.api.jobs.runtime.manager import JobManager
 from web.api.jobs.runtime.record import (
-    ApplyFile,
-    ApplyPayload,
     Artifact,
     JobResult,
     PromptSpec,
@@ -173,33 +169,6 @@ def _receive_until(
         if predicate(message):
             return message, history
     pytest.fail(f"{limit} 件以内に期待する WS イベントが届きませんでした")
-
-
-def _complete_job_demo(
-    client: TestClient, app: FastAPI, *, answer: float = 61.5
-) -> str:
-    """job_demo を起動し、prompt 2 回を manager 経由で応答して完走させ、ジョブ ID を返す."""
-    jobs: JobManager = app.state.backend.jobs
-    response = client.post(
-        "/api/jobs/job_demo", json={"params": {"steps": 1, "interval": 0.01}}
-    )
-    assert response.status_code == 201
-    answered: set[str] = set()
-    deadline = time.monotonic() + 60.0
-    while time.monotonic() < deadline:
-        record = jobs.current()
-        pending = record.pending_prompt if record is not None else None
-        if pending is not None and pending[0] not in answered:
-            prompt_id, spec = pending
-            jobs.respond_prompt(prompt_id, True if spec.kind == "confirm" else answer)
-            answered.add(prompt_id)
-        job = _current_job(client)
-        if job is not None and job["status"] == "succeeded":
-            return job["id"]
-        if job is not None and job["status"] in ("failed", "aborted"):
-            pytest.fail(f"job_demo が {job['status']} になりました: {job}")
-        time.sleep(0.02)
-    pytest.fail("job_demo が完走しませんでした")
 
 
 def _jobs_by_name(client: TestClient) -> dict[str, dict[str, Any]]:
@@ -744,166 +713,6 @@ class TestExclusionPropagation:
         _wait_job_status(client, "succeeded")
 
 
-class TestApplyDiscard:
-    """POST /api/jobs/last/apply / /api/jobs/last/discard."""
-
-    def test_file_write_failure_preserves_settings_and_the_result_can_be_retried(
-        self, app: FastAPI, config_dir: Path
-    ):
-        filename = "new-calibration.json"
-        content = (config_dir / "ov9281_test_fixture.json").read_bytes()
-
-        def run(ctx: JobContext) -> JobResult:
-            return JobResult(
-                apply=ApplyPayload(
-                    label="校正ファイルを反映",
-                    values={"camera.calibration_file": filename},
-                    files=(ApplyFile(filename, content),),
-                )
-            )
-
-        register_synthetic(app.state.backend.catalog, run, name="calibration_write")
-        destination = config_dir / filename
-        destination.mkdir()  # 実ファイルシステムの書込失敗。モックは使わない。
-        machine_file = config_dir / "machine.toml"
-        original = machine_file.read_bytes()
-        with TestClient(app, raise_server_exceptions=False) as client:
-            client.post("/api/jobs/calibration_write", json={})
-            job = _wait_job_status(client, "succeeded")
-            body = {"expected_job_id": job["id"]}
-
-            response = client.post("/api/jobs/last/apply", json=body)
-
-            assert response.status_code == 500
-            assert machine_file.read_bytes() == original
-            assert _wait_job_status(client, "succeeded")["apply_available"]
-            assert not list(config_dir.glob(f".{filename}.*.tmp"))
-
-            destination.rmdir()
-            response = client.post("/api/jobs/last/apply", json=body)
-            assert response.status_code == 200, response.text
-            assert destination.read_bytes() == content
-            assert (
-                MachineConfigFile(config_dir).values()["camera.calibration_file"]
-                == filename
-            )
-            assert not _wait_job_status(client, "succeeded")["apply_available"]
-
-    @pytest.mark.parametrize("action", ["apply", "discard"])
-    def test_stale_job_id_cannot_consume_a_newer_result(
-        self, client: TestClient, app: FastAPI, config_dir: Path, action: str
-    ):
-        _complete_job_demo(client, app, answer=31.5)
-        previous = _current_job(client)
-        assert previous is not None
-        _complete_job_demo(client, app, answer=62.5)
-        current = _current_job(client)
-        assert current is not None
-        assert current["id"] != previous["id"]
-        machine_file = config_dir / "machine.toml"
-        original = machine_file.read_bytes()
-
-        response = client.post(
-            f"/api/jobs/last/{action}", json={"expected_job_id": previous["id"]}
-        )
-
-        assert response.status_code == 409, response.text
-        assert "ジョブが切り替わりました" in response.json()["detail"]
-        assert machine_file.read_bytes() == original
-        assert _current_job(client) == current
-
-        with client.websocket_connect("/api/jobs/ws") as ws:
-            response = client.post(
-                f"/api/jobs/last/{action}", json={"expected_job_id": current["id"]}
-            )
-            assert response.status_code == 200, response.text
-            event, _ = _receive_until(
-                ws,
-                lambda m: m["type"] == "job_status"
-                and m["job"]["id"] == current["id"]
-                and not m["job"]["apply_available"],
-            )
-            assert event["job"]["status"] == "succeeded"
-
-        if action == "apply":
-            assert response.json()["applied"] == {"alignment.canny_low": 62.5}
-        else:
-            assert machine_file.read_bytes() == original
-            assert (
-                client.post(
-                    "/api/jobs/last/discard", json={"expected_job_id": current["id"]}
-                ).status_code
-                == 200
-            )
-
-    @pytest.mark.parametrize("action", ["apply", "discard"])
-    def test_scoped_action_after_restart_does_not_target_missing_job(
-        self, client: TestClient, action: str
-    ):
-        response = client.post(
-            f"/api/jobs/last/{action}", json={"expected_job_id": "before-restart"}
-        )
-        assert response.status_code == 409
-
-    def test_apply_writes_machine_toml_preserving_comments(
-        self, client: TestClient, app: FastAPI, config_dir: Path
-    ):
-        body = {"expected_job_id": _complete_job_demo(client, app, answer=61.5)}
-
-        response = client.post("/api/jobs/last/apply", json=body)
-
-        assert response.status_code == 200
-        applied = response.json()["applied"]
-        assert applied == {"alignment.canny_low": 61.5}
-
-        toml_text = (config_dir / "machine.toml").read_text(encoding="utf-8")
-        assert "61.5" in toml_text
-        # tomlkit によりコメントが保持される
-        assert "Cannyエッジ検出の下側閾値" in toml_text
-
-    def test_second_apply_returns_409(self, client: TestClient, app: FastAPI):
-        body = {"expected_job_id": _complete_job_demo(client, app)}
-        assert client.post("/api/jobs/last/apply", json=body).status_code == 200
-
-        assert client.post("/api/jobs/last/apply", json=body).status_code == 409
-
-    def test_discard_then_apply_returns_409_and_discard_is_idempotent(
-        self, client: TestClient, app: FastAPI
-    ):
-        body = {"expected_job_id": _complete_job_demo(client, app)}
-
-        assert client.post("/api/jobs/last/discard", json=body).status_code == 200
-        assert client.post("/api/jobs/last/apply", json=body).status_code == 409
-        # 冪等
-        assert client.post("/api/jobs/last/discard", json=body).status_code == 200
-
-    def test_apply_without_applicable_job_returns_409(self, client: TestClient):
-        body = {"expected_job_id": "no-such-job"}
-
-        assert client.post("/api/jobs/last/apply", json=body).status_code == 409
-
-    @pytest.mark.parametrize("path", ["/api/jobs/last/apply", "/api/jobs/last/discard"])
-    def test_missing_expected_job_id_is_rejected_with_422(
-        self, client: TestClient, app: FastAPI, path: str
-    ):
-        """画面で確かめたジョブを指さない要求は、別のジョブの結果を反映しうるので受け付けない."""
-        _complete_job_demo(client, app)
-
-        assert client.post(path).status_code == 422
-        assert client.post(path, json={}).status_code == 422
-
-    def test_apply_while_machine_lock_held_returns_409(
-        self, client: TestClient, app: FastAPI, backend: Backend
-    ):
-        body = {"expected_job_id": _complete_job_demo(client, app)}
-
-        with backend.lock.hold("pytest-control"):
-            assert client.post("/api/jobs/last/apply", json=body).status_code == 409
-
-        # ロック解放後は反映できる
-        assert client.post("/api/jobs/last/apply", json=body).status_code == 200
-
-
 class TestWebSocket:
     """WS /api/jobs/ws のイベント往復（受信駆動）."""
 
@@ -1022,7 +831,6 @@ class TestWebSocket:
             )
 
             assert final["job"]["status"] == "succeeded"
-            assert final["job"]["apply_available"] is True
             types = {message["type"] for message in history}
             assert {
                 "job_status",
@@ -1137,9 +945,9 @@ class TestWebSocket:
 
 
 class TestCameraCalibrationApplyFlow:
-    """camera_calibration の WS 完走 → POST /api/jobs/last/apply.
+    """camera_calibration の WS 完走（反映の確認に「反映して終了」で答える）.
 
-    checkerboard の FakeCamera で WS 完走後、Apply の結果を実ファイルで確かめる。
+    checkerboard の FakeCamera で WS 完走後、反映の結果を実ファイルで確かめる。
 
     確かめるのは machine.toml の calibration_file の更新と、校正 JSON の生成。
 
@@ -1147,7 +955,7 @@ class TestCameraCalibrationApplyFlow:
     """
 
     @pytest.mark.usefixtures("unreachable_klipper")
-    def test_ws_full_run_then_apply_writes_calibration_files(
+    def test_ws_full_run_writes_calibration_files(
         self,
         checkerboard_camera_client: TestClient,
         machine_config: MachineConfigFile,
@@ -1164,35 +972,27 @@ class TestCameraCalibrationApplyFlow:
             )
             assert response.status_code == 201
 
-            # 撮影確認 prompt(confirm) は _receive_until が True で応答する
-            final, _ = _receive_until(
+            # 撮影確認と反映の確認（どちらも confirm）は _receive_until が True で応答する
+            final, history = _receive_until(
                 ws,
                 lambda m: m["type"] == "job_status" and m["job"]["status"] in _TERMINAL,
                 answer_prompts=True,
             )
             assert final["job"]["status"] == "succeeded"
-            assert final["job"]["apply_available"] is True
-            apply_info = final["job"]["result"]["apply"]
-            assert apply_info is not None
-            assert "camera.calibration_file" in apply_info["values"]
-
-        response = client.post(
-            "/api/jobs/last/apply", json={"expected_job_id": final["job"]["id"]}
-        )
-
-        assert response.status_code == 200
-        applied = response.json()["applied"]
-        filename = applied["camera.calibration_file"]
-        assert isinstance(filename, str)
-        assert filename.endswith(".json")
+            assert [m for m in history if m["type"] == "prompt"][-1]["prompt"][
+                "true_label"
+            ] == "反映して終了"
 
         # config ディレクトリへ実ファイルが書かれる
         toml_text = (config_dir / "machine.toml").read_text(encoding="utf-8")
-        assert filename in toml_text
+        calibrations = [
+            path for path in config_dir.glob("*.json") if path.name in toml_text
+        ]
         # tomlkit によりコメントが保持される
         assert "非リッスンポート" in toml_text
 
-        loaded = CameraCalibration.load(config_dir / filename)
+        [saved] = [p for p in calibrations if p.name != "ov9281_test_fixture.json"]
+        loaded = CameraCalibration.load(saved)
         # 400px / 6 マス / 10mm ≈ 6.67 px/mm（素材と整合する実数値）
         assert loaded.pixel_per_mm == pytest.approx(400 / 6 / 10, rel=0.01)
         assert loaded.z_position is None  # Klipper 不通（port 7126）の best-effort

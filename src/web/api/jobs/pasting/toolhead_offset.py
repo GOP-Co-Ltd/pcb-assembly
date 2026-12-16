@@ -17,8 +17,8 @@ from pcbasm.pasting.toolhead_offset import (
 )
 from pcbasm.vision import validate_paste_diameters
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition, ParamSpec
-from web.api.jobs.runtime.context import JobContext
-from web.api.jobs.runtime.record import ApplyPayload, JobResult
+from web.api.jobs.runtime.context import JobContext, applied_note
+from web.api.jobs.runtime.record import JobResult
 from web.api.jobs.steps import (
     LOADING_DEFAULT_AMOUNT,
     LoadingPanel,
@@ -280,6 +280,25 @@ def _run_toolhead_offset(ctx: JobContext) -> JobResult:
     current_toolhead = ctx.solder.nozzle.offset
     diff_x = measured_offset.x - current_toolhead.x
     diff_y = measured_offset.y - current_toolhead.y
+    summary = (
+        f"{len(samples)}/{total_points}点の平均オフセット "
+        f"X={measured_offset.x:+.4f} Y={measured_offset.y:+.4f} mm"
+        f"（標準偏差 X={standard_deviation.x:.4f} "
+        f"Y={standard_deviation.y:.4f} mm / 現在設定との差 "
+        f"dX={diff_x:+.4f} dY={diff_y:+.4f}）"
+    )
+    applied = ctx.confirm_apply(
+        f"ツールヘッドオフセットを x={measured_offset.x:+.4f}, "
+        f"y={measured_offset.y:+.4f} mm と計測しました"
+        f"（{len(samples)}/{total_points} 点、"
+        f"標準偏差 X={standard_deviation.x:.4f} Y={standard_deviation.y:.4f} mm、"
+        f"現在の設定 x={current_toolhead.x:+.4f}, y={current_toolhead.y:+.4f} との差 "
+        f"dX={diff_x:+.4f} dY={diff_y:+.4f}）",
+        {
+            "solder.nozzle.offset.x": round(measured_offset.x, 4),
+            "solder.nozzle.offset.y": round(measured_offset.y, 4),
+        },
+    )
     ctx.progress("完了", 100.0)
     artifacts = [
         ctx.artifact("計測結果 JSON", "toolhead_offset.json", "file"),
@@ -292,22 +311,6 @@ def _run_toolhead_offset(ctx: JobContext) -> JobResult:
             if failure.image is not None
         )
     return JobResult(
-        summary=(
-            f"{len(samples)}/{total_points}点の平均オフセット "
-            f"X={measured_offset.x:+.4f} Y={measured_offset.y:+.4f} mm"
-            f"（標準偏差 X={standard_deviation.x:.4f} "
-            f"Y={standard_deviation.y:.4f} mm / 現在設定との差 "
-            f"dX={diff_x:+.4f} dY={diff_y:+.4f}）"
-        ),
+        summary=f"{summary} / {applied_note(applied)}",
         artifacts=tuple(artifacts),
-        apply=ApplyPayload(
-            label=(
-                f"[solder.nozzle.offset] x={measured_offset.x:.4f}, "
-                f"y={measured_offset.y:.4f} を設定に反映"
-            ),
-            values={
-                "solder.nozzle.offset.x": round(measured_offset.x, 4),
-                "solder.nozzle.offset.y": round(measured_offset.y, 4),
-            },
-        ),
     )

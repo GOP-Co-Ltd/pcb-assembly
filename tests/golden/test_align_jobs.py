@@ -29,7 +29,6 @@ from web.api.backend import Backend
 from web.api.env import Env
 from web.api.jobs.runtime.manager import JobManager
 from web.api.jobs.runtime.record import JobStatus
-from web.api.machine_config import MachineConfigFile
 
 FOCUS_Z = CAMERA_MODEL.focus_z
 
@@ -76,7 +75,7 @@ class TestCameraCalibration:
         mount_camera: Callable[[Camera], None],
         scenario: Scenario,
     ):
-        """真下のチェッカーボードから pixel/mm を測り、撮った Z と一緒に反映候補にする."""
+        """真下のチェッカーボードから pixel/mm を測り、撮った Z と一緒に反映する."""
         machine_klipper.set_status(
             "gcode_move", "gcode_position", [100.0, 80.0, FOCUS_Z, 0.0]
         )
@@ -86,11 +85,13 @@ class TestCameraCalibration:
         )
 
         record = manager.start("camera_calibration", {"square_size": 1.5})
-        answer_next_prompt(record, manager, True, set())
+        answered: set[str] = set()
+        answer_next_prompt(record, manager, True, answered)
+        answer_next_prompt(record, manager, True, answered)  # 反映して終了
         finish(job_backend, record)
 
-        (file,) = manager.apply_payload().files
-        result = CameraCalibration.from_dict(json.loads(file.content))
+        saved = job_backend.machine_config.machine().camera.calibration_file
+        result = CameraCalibration.from_dict(json.loads(saved.read_text()))
         assert result.pixel_per_mm == pytest.approx(CAMERA_MODEL.pixel_per_mm, rel=1e-3)
         assert result.z_position == FOCUS_Z
         assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
@@ -100,7 +101,6 @@ class TestCameraCalibration:
         self,
         manager: JobManager,
         job_backend: Backend,
-        job_settings: Env,
         machine_klipper: FakeKlipper,
         mount_camera: Callable[[Camera], None],
         grid_shapes: list[Polygon],
@@ -122,14 +122,10 @@ class TestCameraCalibration:
             )
         )
         record = manager.start("camera_calibration", {"square_size": 1.5})
-        answer_next_prompt(record, manager, True, set())
+        answered: set[str] = set()
+        answer_next_prompt(record, manager, True, answered)
+        answer_next_prompt(record, manager, True, answered)  # 反映して終了
         finish(job_backend, record)
-        payload = manager.apply_payload()
-        MachineConfigFile(job_settings.config_dir).write(
-            payload.values,
-            files={file.filename: file.content for file in payload.files},
-        )
-        manager.mark_applied()
         machine = job_backend.machine_config.machine()
         applied = CameraModel.load(machine.camera.calibration_file)
         assert applied.pixel_per_mm == pytest.approx(

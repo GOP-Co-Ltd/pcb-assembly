@@ -1,6 +1,6 @@
 """ジョブ機構を通す検証用ジョブ ``job_demo``.
 
-log / progress / prompt / command / abort / apply を 1 本のジョブで通す。
+log / progress / prompt / command / abort を 1 本のジョブで通す。
 
 製品のカタログには無い。backend のテストと E2E が、起動した app のカタログへ登録して使う。
 """
@@ -13,7 +13,7 @@ import numpy as np
 from pcbasm.vision import Image
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition, ParamSpec
 from web.api.jobs.runtime.context import JobContext
-from web.api.jobs.runtime.record import ApplyPayload, JobResult, PromptSpec
+from web.api.jobs.runtime.record import JobResult, PromptSpec
 
 
 def register_job_demo(catalog: JobCatalog) -> None:
@@ -48,7 +48,7 @@ def _demo_frame() -> Image:
 
 
 def _run_job_demo(ctx: JobContext) -> JobResult:
-    """ログ・進捗・フレーム・prompt・command・apply を順に 1 回ずつ通す."""
+    """ログ・進捗・フレーム・prompt・command を順に 1 回ずつ通す."""
     steps = int(ctx.params["steps"])
     interval = float(ctx.params["interval"])
 
@@ -93,10 +93,4 @@ def _run_job_demo(ctx: JobContext) -> JobResult:
                 break
             ctx.log(f"command: {command}")
 
-    return JobResult(
-        summary=f"demo 完了（canny_low = {canny_low:g}）",
-        apply=ApplyPayload(
-            label=f"canny_low = {canny_low:g} を設定に反映",
-            values={"alignment.canny_low": canny_low},
-        ),
-    )
+    return JobResult(summary=f"demo 完了（canny_low = {canny_low:g}）")

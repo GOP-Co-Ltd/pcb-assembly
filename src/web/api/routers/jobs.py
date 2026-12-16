@@ -22,8 +22,6 @@ from web.api.deps import (
     CatalogDep,
     ControlDep,
     JobsDep,
-    LockDep,
-    MachineConfigDep,
     SelectionDep,
     get_backend,
 )
@@ -35,7 +33,6 @@ from web.api.jobs.runtime.record import JobRecord
 from web.api.jobs.steps import LoadingPanel
 from web.api.selection import Selection
 from web.contract.models import (
-    ApplyInfo,
     ArtifactInfo,
     JobCatalogResponse,
     JobResultInfo,
@@ -71,11 +68,6 @@ def job_summary(record: JobRecord, definition: JobDefinition) -> JobSummary:
                 )
                 for artifact in result.artifacts
             ],
-            apply=(
-                ApplyInfo(label=result.apply.label, values=dict(result.apply.values))
-                if result.apply is not None
-                else None
-            ),
         )
     return JobSummary(
         id=record.id,
@@ -96,7 +88,6 @@ def job_summary(record: JobRecord, definition: JobDefinition) -> JobSummary:
         result=result_info,
         accepts_commands=definition.accepts_commands,
         notify_on_completion=definition.notify_on_completion,
-        apply_available=record.apply_available,
     )
 
 
@@ -277,52 +268,6 @@ def put_current_params(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"params": updated}
-
-
-class JobResultRequest(BaseModel):
-    """画面で確認したジョブの結果だけを反映・破棄する."""
-
-    expected_job_id: str
-
-
-@router.post("/last/apply")
-def post_apply(
-    jobs: JobsDep,
-    lock: LockDep,
-    machine_config: MachineConfigDep,
-    _control: ControlDep,
-    body: JobResultRequest,
-) -> dict[str, dict[str, bool | float | int | str]]:
-    """直近 SUCCEEDED ジョブの計測結果を設定へ反映する.
-
-    409: 対象ジョブ不一致・反映可能なジョブ無し（LookupError）/ 実行中（BusyError）。
-    400: 未知のキー・不正な値（InvalidSettingError）。
-    """
-    with lock.hold("apply-settings"):
-        try:
-            payload = jobs.apply_payload(expected_job_id=body.expected_job_id)
-        except LookupError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        machine_config.write(
-            payload.values,
-            files={file.filename: file.content for file in payload.files},
-        )
-        jobs.mark_applied(expected_job_id=body.expected_job_id)
-    return {"applied": dict(payload.values)}
-
-
-@router.post("/last/discard")
-def post_discard(
-    jobs: JobsDep,
-    _control: ControlDep,
-    body: JobResultRequest,
-) -> dict[str, bool]:
-    """直近ジョブの設定反映ペイロードを破棄する（冪等。409: 対象ジョブ不一致）."""
-    try:
-        jobs.discard(expected_job_id=body.expected_job_id)
-    except LookupError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"ok": True}
 
 
 @router.websocket("/ws")

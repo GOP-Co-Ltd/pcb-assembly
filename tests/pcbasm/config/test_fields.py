@@ -130,7 +130,7 @@ class TestSettingFields:
         ]
 
     def test_servo_setup_writes_only_setting_keys(self):
-        """サーボ設定ジョブが Apply で書くキーは、どれも設定ページの項目."""
+        """サーボ設定ジョブが反映で書くキーは、どれも設定ページの項目."""
         values = servo_settings(
             ServoRoles(rotation_id=1, open_close_id=2), OpenCloseRange(1000, 1300)
         )
