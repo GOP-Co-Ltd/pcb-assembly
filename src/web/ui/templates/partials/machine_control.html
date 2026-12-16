@@ -125,7 +125,7 @@
       <button id="mc-relax" title="XYZ のモーターを脱力する。脱力後は原点出しし直す">Relax</button>
       {% else %}
       <button id="mc-relax" title="全モーターを脱力する（M84）。脱力後はホーミングし直す">Relax</button>
-      <button id="mc-focus-z" title="カメラキャリブレーションで記録した Z へ移動する（その結果を「設定に反映」するまで押せない）"
+      <button id="mc-focus-z" title="カメラキャリブレーションで記録した Z へ移動する（その結果を反映するまで押せない）"
               {% if focus_z is none %}disabled{% endif %}>
         フォーカスZへ{% if focus_z is not none %} ({{ "%.3f" | format(focus_z) }}){% endif %}
       </button>

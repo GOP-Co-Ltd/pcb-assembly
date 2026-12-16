@@ -11,8 +11,8 @@ from pcbasm.pnp.load_cell_calibration import (
     describe,
 )
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition
-from web.api.jobs.runtime.context import JobContext
-from web.api.jobs.runtime.record import ApplyPayload, JobResult
+from web.api.jobs.runtime.context import JobContext, applied_note
+from web.api.jobs.runtime.record import JobResult
 
 # 平均を取る長さ [s]
 _MEASURE_SECONDS = 1.0
@@ -32,7 +32,7 @@ def register(catalog: JobCatalog) -> None:
 
 def _run_load_cell_calibrate(ctx: JobContext) -> JobResult:
     """タール → ステージにおもりを載せて測る → counts_per_gram を [pnp.motion.load_cell]
-    への保存候補にする.
+    への反映を尋ねる.
 
     押し当てて校正するときは、動かしている間に trigger_force を超えると接触停止で止まるので、止めたまま押すか、
     おもりを載せる。
@@ -53,19 +53,21 @@ def _run_load_cell_calibrate(ctx: JobContext) -> JobResult:
     finally:
         stage.suspend_auto_tare(False)
     ctx.log(describe(counts, grams, load_cell.counts_per_gram))
-    ctx.log(
-        "Apply で machine.toml に書いても、開いているステージは今の値のまま。"
-        "マシン操作パネルの「再起動（復旧）」の後に効く"
+    applied = ctx.confirm_apply(
+        f"counts_per_gram を {value:.2f} と測りました"
+        f"（現在 {load_cell.counts_per_gram:g}）。"
+        "反映しても、開いているステージは今の値のままで、"
+        "マシン操作パネルの「再起動（復旧）」の後に効きます",
+        {COUNTS_PER_GRAM_KEY: round(value, 2)},
     )
+    if applied:
+        ctx.log(
+            "開いているステージは今の値のまま。"
+            "マシン操作パネルの「再起動（復旧）」の後に効く"
+        )
 
     ctx.progress("完了", 100.0)
-    return JobResult(
-        summary=f"counts_per_gram = {value:.2f}",
-        apply=ApplyPayload(
-            label="[pnp.motion.load_cell] の counts_per_gram に書く",
-            values={COUNTS_PER_GRAM_KEY: round(value, 2)},
-        ),
-    )
+    return JobResult(summary=f"counts_per_gram = {value:.2f} / {applied_note(applied)}")
 
 
 def _calibrate(ctx: JobContext, stage: MotionStage) -> tuple[float, float, float]:

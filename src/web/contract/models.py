@@ -171,19 +171,11 @@ class ArtifactInfo(BaseModel):
     kind: Literal["image", "file"]
 
 
-class ApplyInfo(BaseModel):
-    """設定反映ペイロードの公開表現."""
-
-    label: str
-    values: dict[str, bool | float | int | str]
-
-
 class JobResultInfo(BaseModel):
     """ジョブ結果の公開表現."""
 
     summary: str | None = None
     artifacts: list[ArtifactInfo] = []
-    apply: ApplyInfo | None = None
 
 
 class JobSummary(BaseModel):
@@ -203,7 +195,6 @@ class JobSummary(BaseModel):
     result: JobResultInfo | None = None
     accepts_commands: bool = False
     notify_on_completion: bool = False
-    apply_available: bool = False
 
 
 class JobBrief(BaseModel):

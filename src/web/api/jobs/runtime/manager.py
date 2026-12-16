@@ -19,7 +19,6 @@ from web.api.jobs.runtime import hooks
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition
 from web.api.jobs.runtime.context import JobAborted, JobChannel, JobContext
 from web.api.jobs.runtime.record import (
-    ApplyPayload,
     Artifact,
     JobRecord,
     JobStatus,
@@ -282,56 +281,17 @@ class JobManager:
             raise ValueError(f"ジョブ {record.name} はコマンドを受け付けません")
         channel.submit(command)
 
-    # --- Apply / Discard ---
-
-    def apply_payload(self, *, expected_job_id: str | None = None) -> ApplyPayload:
-        """直近 SUCCEEDED ジョブの設定反映ペイロードを返す.
-
-        Raises:
-            LookupError: 対象ジョブ不一致 / 直近ジョブ無し / SUCCEEDED でない / payload 無し /
-                適用・破棄済みの場合（→ 409）
-        """
-        with self._lock:
-            record = self._record
-        if expected_job_id is not None and (
-            record is None or record.id != expected_job_id
-        ):
-            raise LookupError("ジョブが切り替わりました。現在の結果を確認してください")
-        if record is None or not record.apply_available:
-            raise LookupError("設定に反映可能な計測結果がありません")
-        result = record.result
-        assert result is not None and result.apply is not None
-        return result.apply
-
-    def mark_applied(self, *, expected_job_id: str | None = None) -> None:
-        """書込成功後にルーターが呼ぶ（以後 apply_payload は LookupError）."""
-        with self._lock:
-            record = self._record
-            if expected_job_id is not None and (
-                record is None or record.id != expected_job_id
-            ):
-                raise LookupError(
-                    "ジョブが切り替わりました。現在の結果を確認してください"
-                )
-            if record is None:
-                return
-            record.consume_apply()
-        self._events.publish({"type": "job_status", "job_id": record.id})
-
-    def discard(self, *, expected_job_id: str | None = None) -> None:
-        """設定反映ペイロードを無効化する（冪等）."""
-        self.mark_applied(expected_job_id=expected_job_id)
-
-    def _apply_machine_settings(self, values: Mapping[str, ParamValue]) -> None:
+    def _apply_machine_settings(
+        self, values: Mapping[str, ParamValue], files: Mapping[str, bytes] | None
+    ) -> None:
         """実行中ジョブの確定値を machine.toml へ即時書き込む（変更の通知は書き込みが行う）.
 
-        呼び出し元のジョブワーカーが装置排他ロックを保持しているため、
-        Apply エンドポイントと同様の直列化が成立している。
+        呼び出し元のジョブワーカーが装置排他ロックを持つので直列化される。
 
         Raises:
             InvalidSettingError: 未知のキー・不正な値の場合
         """
-        self._machine_config.write(values)
+        self._machine_config.write(values, files=files)
 
     # --- 内部 ---
 

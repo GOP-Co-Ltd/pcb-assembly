@@ -6,7 +6,7 @@
 - 役割の判別: 振ってから尋ね、同じ役割を 2 回選ぶと尋ね直す。「もう一度動かす」で振り直す
 - 開閉の範囲: トルクを切って人が手で回した位置を読み、使えない範囲なら読み直す。手を離してもらってから
   確認の開閉をし、止まりきらなければトルクを切って読み直す。確認で「やり直す」なら読み直す
-- 結果: Apply の値は [pnp.servo] の 4 値で、設定ページと同じ書き込みで machine.toml に入る
+- 結果: 最後に「反映して終了」を選ぶと [pnp.servo] の 4 値が machine.toml に入り、「反映せず終了」なら入らない
 - 実機のサーボでの確認は受け入れ試験（docs/acceptance.md の A23）
 """
 
@@ -129,6 +129,12 @@ def _finish(record: JobRecord) -> None:
     wait_until(lambda: record.status.terminal, timeout=30.0)
 
 
+def _servo(backend: Backend):
+    servo = backend.machine_config.machine().pnp.servo  # type: ignore[union-attr]
+    assert servo is not None
+    return servo
+
+
 def _move_count(bus: FakeServoBus, servo_id: int) -> int:
     """そのサーボへの移動の指令（goto と step）の数."""
     return sum(
@@ -160,16 +166,21 @@ class TestServoSetupJob:
         move = operator.answer(True)
         assert "手を離して" in move.message
         operator.answer(True)  # 確認の開閉に「はい」
+        confirm = operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        payload = manager.apply_payload()
-        assert payload.values == {
-            "pnp.servo.rotation_id": 1,
-            "pnp.servo.open_close_id": 2,
-            "pnp.servo.closed_angle": 87.89,
-            "pnp.servo.open_angle": 114.26,
-        }
+        assert (confirm.true_label, confirm.false_label) == (
+            "反映して終了",
+            "反映せず終了",
+        )
+        for text in (
+            "pnp.servo.rotation_id = 1",
+            "pnp.servo.open_close_id = 2",
+            "pnp.servo.closed_angle = 87.89",
+            "pnp.servo.open_angle = 114.26",
+        ):
+            assert text in confirm.message
         assert record.result is not None and record.result.summary is not None
         for value in ("ID 1", "ID 2", "87.89°", "114.26°"):
             assert value in record.result.summary
@@ -185,9 +196,7 @@ class TestServoSetupJob:
         assert bus.angle_limits(1) == (0, 0)
         assert "87.89°〜114.26°" in "\n".join(record.log_lines)
 
-        backend.machine_config.write(payload.values)
-        servo = backend.machine_config.machine().pnp.servo  # type: ignore[union-attr]
-        assert servo is not None
+        servo = _servo(backend)
         assert (
             servo.rotation_id,
             servo.open_close_id,
@@ -195,12 +204,33 @@ class TestServoSetupJob:
             servo.open_angle,
         ) == (1, 2, 87.89, 114.26)
         assert servo.port == "/dev/ttyUSB0"
+        assert "machine.toml 反映済み" in record.result.summary
+
+    def test_keep_and_finish_leaves_the_servo_settings(
+        self, manager: JobManager, backend: Backend, bus: FakeServoBus
+    ):
+        before = _servo(backend)
+        record = manager.start("servo_setup", PARAMS)
+        operator = _Operator(record, manager)
+
+        operator.start()
+        operator.answer(ROTATION)
+        operator.answer(OPEN_CLOSE)
+        operator.read_and_move(bus, 1000, 1300)
+        operator.answer(True)  # 確認の開閉に「はい」
+        operator.answer(False)  # 反映せず終了
+        _finish(record)
+
+        assert record.status == JobStatus.SUCCEEDED, record.error
+        assert record.result is not None and record.result.summary is not None
+        assert "反映せず終了" in record.result.summary
+        assert _servo(backend) == before
 
     @pytest.mark.parametrize(
         "bus", [FakeServoBus({1: ServoMode.STEP})]
     )  # 新品の Open Close も出荷時の ID 1 のまま、後でつなぐ
     def test_servos_sharing_an_id_are_renumbered_then_set_up(
-        self, manager: JobManager, bus: FakeServoBus
+        self, manager: JobManager, backend: Backend, bus: FakeServoBus
     ):
         bus.plug(FakeServo(1, ServoMode.POSITION, 1000))
         record = manager.start("servo_setup", PARAMS)
@@ -219,16 +249,14 @@ class TestServoSetupJob:
         operator.answer(OPEN_CLOSE)
         operator.read_and_move(bus, 1000, 1300)
         operator.answer(True)
+        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
         assert ServoCommand(1, "id", 2) in bus.commands
         assert "ID 1 を ID 2 に" in "\n".join(record.log_lines)
-        values = manager.apply_payload().values
-        assert (values["pnp.servo.rotation_id"], values["pnp.servo.open_close_id"]) == (
-            1,
-            2,
-        )
+        servo = _servo(backend)
+        assert (servo.rotation_id, servo.open_close_id) == (1, 2)
 
     @pytest.mark.parametrize("bus", [FakeServoBus({1: ServoMode.STEP})])
     def test_renumbering_asks_again_until_one_servo_answers(
@@ -278,6 +306,7 @@ class TestServoSetupJob:
         operator.answer(OPEN_CLOSE)
         operator.read_and_move(bus, 1000, 1300)
         operator.answer(True)
+        operator.answer(False)  # 反映せず終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
@@ -346,6 +375,7 @@ class TestServoSetupJob:
         operator.answer(OPEN_CLOSE)
         operator.read_and_move(bus, 1000, 1300)
         operator.answer(True)
+        operator.answer(False)  # 反映せず終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
@@ -371,7 +401,9 @@ class TestServoSetupJob:
         manager.request_abort()
         _finish(record)
 
-    def test_unusable_range_reads_again(self, manager: JobManager, bus: FakeServoBus):
+    def test_unusable_range_reads_again(
+        self, manager: JobManager, backend: Backend, bus: FakeServoBus
+    ):
         record = manager.start("servo_setup", PARAMS)
         operator = _Operator(record, manager)
 
@@ -381,14 +413,15 @@ class TestServoSetupJob:
         operator.read_range(bus, 1000, 1010)  # 1° 未満
         operator.read_and_move(bus, 1300, 1000)
         operator.answer(True)
+        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
         assert "開き量" in "\n".join(record.log_lines)
-        assert manager.apply_payload().values["pnp.servo.closed_angle"] == 114.26
+        assert _servo(backend).closed_angle == 114.26
 
     def test_redo_on_the_check_reads_the_range_again(
-        self, manager: JobManager, bus: FakeServoBus
+        self, manager: JobManager, backend: Backend, bus: FakeServoBus
     ):
         record = manager.start("servo_setup", PARAMS)
         operator = _Operator(record, manager)
@@ -400,13 +433,14 @@ class TestServoSetupJob:
         operator.answer(False)  # やり直す
         operator.read_and_move(bus, 1000, 1200)
         operator.answer(True)
+        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        assert manager.apply_payload().values["pnp.servo.open_angle"] == 105.47
+        assert _servo(backend).open_angle == 105.47
 
     def test_wider_range_on_redo_is_read_past_the_previous_limits(
-        self, manager: JobManager, bus: FakeServoBus
+        self, manager: JobManager, backend: Backend, bus: FakeServoBus
     ):
         record = manager.start("servo_setup", PARAMS)
         operator = _Operator(record, manager)
@@ -424,10 +458,11 @@ class TestServoSetupJob:
         assert bus.angle_limits(2) == (900, 1500)
         operator.answer(True)
         operator.answer(True)
+        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        assert manager.apply_payload().values["pnp.servo.open_angle"] == 131.84
+        assert _servo(backend).open_angle == 131.84
 
     def test_torque_is_back_on_after_reading(
         self, manager: JobManager, bus: FakeServoBus

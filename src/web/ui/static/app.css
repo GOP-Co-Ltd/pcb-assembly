@@ -1292,22 +1292,6 @@ h2 {
   color: var(--quiet);
 }
 
-.jc-apply[hidden] {
-  display: none;
-}
-
-.jc-apply {
-  display: flex;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-  padding: 0.55rem;
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
 .jc-prompt {
   width: min(28rem, calc(100vw - 2rem));
   border: 1px solid var(--line);

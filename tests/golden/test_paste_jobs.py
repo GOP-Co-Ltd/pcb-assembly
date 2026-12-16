@@ -246,6 +246,7 @@ class TestToolheadOffset:
             record = manager.start("toolhead_offset", {"point_count": 5})
             wait_operator(record, audio_player, LOADING_STAGE)
             manager.submit_command({"type": "finish"})
+            answer_next_prompt(record, manager, True, set())  # 反映して終了
             finish(job_backend, record)
             return record
 
@@ -257,7 +258,7 @@ class TestToolheadOffset:
     def test_success(
         self,
         measure: Callable[[float], JobRecord],
-        manager: JobManager,
+        job_backend: Backend,
         machine_klipper: FakeKlipper,
         scenario: Scenario,
     ):
@@ -265,14 +266,10 @@ class TestToolheadOffset:
         measure(scenario.rotation)
 
         # SceneCamera は machine.toml の nozzle.offset だけずらして塗布痕を描くので、1 画素以内でそれを測り返す
-        values = manager.apply_payload().values
+        offset = job_backend.machine_config.machine().solder.nozzle.offset  # type: ignore[union-attr]
         pixel = 1.0 / CAMERA_MODEL.pixel_per_mm
-        assert values["solder.nozzle.offset.x"] == pytest.approx(
-            SOLDER.nozzle.offset.x, abs=pixel
-        )
-        assert values["solder.nozzle.offset.y"] == pytest.approx(
-            SOLDER.nozzle.offset.y, abs=pixel
-        )
+        assert offset.x == pytest.approx(SOLDER.nozzle.offset.x, abs=pixel)
+        assert offset.y == pytest.approx(SOLDER.nozzle.offset.y, abs=pixel)
         assert_transcript(machine_klipper.sent, JOBS / f"{scenario.name}.gcode")
 
     def test_uses_machine_alignment_tolerance(
