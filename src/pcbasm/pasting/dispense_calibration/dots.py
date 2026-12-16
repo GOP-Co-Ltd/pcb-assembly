@@ -1,11 +1,13 @@
-"""吐出量の校正: 大小 2 種の点の計画と、累計 2 回の計量からのあてはめ.
+"""吐出量の校正: 大小 2 種の点の計画と、2 回の計量からのあてはめ.
 
 実塗布量は押し出し量に線形で、1 回の吐出ごとに ``V = G × 押し出し量 + c`` と書ける。
 ``G`` は rotations_per_ul の誤差、``c`` は ``dispense_offset_ul``。
 押し出し量は ``max(指令量 − c0, 0)``（c0 は点を打ったときの dispense_offset_ul）。
 
-大きい点 N_L 個を打って計量（M1）、続けて小さい点 N_S 個を打って累計を計量（M2）すれば、
+大きい点 N_L 個を打って計量（M1）し、拭いてタールした銅板に小さい点 N_S 個を打って計量（M2）すれば、
 2 つの 1 点あたり体積から ``G`` と ``c`` が求まる。HAL には触れない純粋な算出のみ。
+
+大小とも、拭いた銅板に格子の始点から打つ。
 """
 
 from __future__ import annotations
@@ -73,25 +75,24 @@ def plan_dots(
     if params.board_width <= 0.0 or params.board_height <= 0.0:
         return None, "銅板の寸法は 0 より大きくしてください"
     grid = params.grid
-    total = params.large_dot_count + params.small_dot_count
-    if total > grid.capacity:
+    most = max(params.large_dot_count, params.small_dot_count)
+    if most > grid.capacity:
         return (
             None,
-            f"点 {total} 個は銅板の描画領域に収まりません（最大 {grid.capacity} 個）。"
+            f"点 {most} 個は銅板の描画領域に収まりません（最大 {grid.capacity} 個）。"
             "点数・点の間隔・銅板の寸法を調整してください",
         )
-    large_count = params.large_dot_count
     return (
         DotPlan(
             large=DotSet(
                 amount_ul=params.large_amount,
                 paste_height=params.large_paste_height,
-                points=tuple(grid.point(i) for i in range(large_count)),
+                points=tuple(grid.point(i) for i in range(params.large_dot_count)),
             ),
             small=DotSet(
                 amount_ul=params.small_amount,
                 paste_height=params.small_paste_height,
-                points=tuple(grid.point(i) for i in range(large_count, total)),
+                points=tuple(grid.point(i) for i in range(params.small_dot_count)),
             ),
         ),
         None,
@@ -100,7 +101,7 @@ def plan_dots(
 
 @attrs.frozen
 class Weighing:
-    """1 ラウンドの計量（大きい点の質量 M1 と、大小を合わせた累計質量 M2）.
+    """1 ラウンドの計量（大きい点の質量 M1 と、小さい点の質量 M2）.
 
     Attributes:
         large_amount: 大きい点の指令量 [uL/点]
@@ -108,7 +109,7 @@ class Weighing:
         small_amount: 小さい点の指令量 [uL/点]
         small_dot_count: 小さい点の数
         large_mass_mg: 大きい点の質量 M1 [mg]
-        total_mass_mg: 大小を合わせた累計質量 M2 [mg]
+        small_mass_mg: 小さい点の質量 M2 [mg]
         density_mg_per_ul: はんだペースト密度 [mg/uL]
         rotations_per_ul: 点を打ったときの rotations_per_ul [rev/uL]
         dispense_offset_ul: 点を打ったときの dispense_offset_ul [uL]
@@ -119,7 +120,7 @@ class Weighing:
     small_amount: float
     small_dot_count: int = attrs.field(validator=attrs.validators.ge(1))
     large_mass_mg: float = attrs.field(validator=attrs.validators.ge(0.0))
-    total_mass_mg: float = attrs.field(validator=attrs.validators.ge(0.0))
+    small_mass_mg: float = attrs.field(validator=attrs.validators.ge(0.0))
     density_mg_per_ul: float = attrs.field(validator=attrs.validators.gt(0.0))
     rotations_per_ul: float = attrs.field(validator=attrs.validators.gt(0.0))
     dispense_offset_ul: float
@@ -130,7 +131,7 @@ class Weighing:
         plan: DotPlan,
         *,
         large_mass_mg: float,
-        total_mass_mg: float,
+        small_mass_mg: float,
         density_mg_per_ul: float,
         rotations_per_ul: float,
         dispense_offset_ul: float,
@@ -142,7 +143,7 @@ class Weighing:
             small_amount=plan.small.amount_ul,
             small_dot_count=plan.small.dot_count,
             large_mass_mg=large_mass_mg,
-            total_mass_mg=total_mass_mg,
+            small_mass_mg=small_mass_mg,
             density_mg_per_ul=density_mg_per_ul,
             rotations_per_ul=rotations_per_ul,
             dispense_offset_ul=dispense_offset_ul,
@@ -165,12 +166,8 @@ class Weighing:
 
     @property
     def small_ul_per_dot(self) -> float:
-        """小さい点 1 点あたりの実塗布量 [uL]（累計から大きい点を引く）."""
-        return (
-            (self.total_mass_mg - self.large_mass_mg)
-            / self.density_mg_per_ul
-            / self.small_dot_count
-        )
+        """小さい点 1 点あたりの実塗布量 [uL]."""
+        return self.small_mass_mg / self.density_mg_per_ul / self.small_dot_count
 
 
 @attrs.frozen
@@ -229,8 +226,6 @@ def fit_dispense(weighing: Weighing) -> tuple[DispenseFit | None, str | None]:
     w = weighing
     if w.large_amount <= w.small_amount:
         return None, "大きい点の指令量は小さい点より大きくしてください"
-    if w.total_mass_mg <= w.large_mass_mg:
-        return None, "累計質量は大きい点の質量より大きくしてください"
     pushed_gap = w.large_pushed_ul - w.small_pushed_ul
     if pushed_gap == 0.0:
         return (
@@ -273,7 +268,7 @@ def write_weighings_csv(path: Path, weighings: Sequence[Weighing]) -> None:
                 "large_ul_per_dot",
                 "small_amount_ul",
                 "small_dot_count",
-                "total_mass_mg",
+                "small_mass_mg",
                 "small_ul_per_dot",
                 "gain",
                 "offset_ul",
@@ -304,7 +299,7 @@ def write_weighings_csv(path: Path, weighings: Sequence[Weighing]) -> None:
                     f"{w.large_ul_per_dot:.6g}",
                     f"{w.small_amount:.6g}",
                     w.small_dot_count,
-                    f"{w.total_mass_mg:.6g}",
+                    f"{w.small_mass_mg:.6g}",
                     f"{w.small_ul_per_dot:.6g}",
                     *result,
                 )

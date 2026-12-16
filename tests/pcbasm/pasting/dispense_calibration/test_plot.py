@@ -19,7 +19,7 @@ class TestRenderWeighing:
             small_amount=0.02,
             small_dot_count=60,
             large_mass_mg=15.0,
-            total_mass_mg=20.0,
+            small_mass_mg=5.0,
             density_mg_per_ul=3.78,
             rotations_per_ul=45.0,
             dispense_offset_ul=0.0,

@@ -1,4 +1,4 @@
-"""dispense_calibration.dots（大小の点の計画、累計 2 回の計量からのあてはめ、CSV）のテスト."""
+"""dispense_calibration.dots（大小の点の計画、2 回の計量からのあてはめ、CSV）のテスト."""
 
 import csv
 from pathlib import Path
@@ -34,14 +34,13 @@ def _weighing(
     """モデル V = G × max(a − c0, 0) + c から計量値を作る."""
     y_large = gain * max(a_large - c0, 0.0) + offset
     y_small = gain * max(a_small - c0, 0.0) + offset
-    m1 = y_large * n_large * DENSITY
     return Weighing(
         large_amount=a_large,
         large_dot_count=n_large,
         small_amount=a_small,
         small_dot_count=n_small,
-        large_mass_mg=m1,
-        total_mass_mg=m1 + y_small * n_small * DENSITY,
+        large_mass_mg=y_large * n_large * DENSITY,
+        small_mass_mg=y_small * n_small * DENSITY,
         density_mg_per_ul=DENSITY,
         rotations_per_ul=rpu0,
         dispense_offset_ul=c0,
@@ -49,7 +48,8 @@ def _weighing(
 
 
 class TestPlanDots:
-    def test_large_takes_the_head_of_the_grid_and_small_follows(self):
+    def test_large_and_small_both_start_at_the_head_of_the_grid(self):
+        # タールのたびに銅板を拭くので、小さい点も始点から打つ
         params = DispenseCalibrationParams(large_dot_count=3, small_dot_count=2)
 
         plan, message = plan_dots(params)
@@ -58,7 +58,7 @@ class TestPlanDots:
         assert plan is not None
         grid = params.grid
         assert plan.large.points == tuple(grid.point(i) for i in range(3))
-        assert plan.small.points == tuple(grid.point(i) for i in range(3, 5))
+        assert plan.small.points == tuple(grid.point(i) for i in range(2))
         assert plan.large.dot_count == 3
         assert plan.small.dot_count == 2
         assert (plan.large.amount_ul, plan.large.paste_height) == (
@@ -88,7 +88,8 @@ class TestPlanDots:
             ({"dot_pitch": 0.0}, "点の間隔"),
             ({"board_width": 0.0}, "銅板の寸法"),
             ({"board_height": -1.0}, "銅板の寸法"),
-            ({"large_dot_count": 100, "small_dot_count": 100}, "最大 169 個"),
+            ({"large_dot_count": 170}, "最大 169 個"),
+            ({"small_dot_count": 170}, "最大 169 個"),
         ],
     )
     def test_invalid_input_returns_reason(self, overrides, expected):
@@ -100,14 +101,14 @@ class TestPlanDots:
 
 
 class TestWeighing:
-    def test_ul_per_dot_from_cumulative_masses(self):
+    def test_ul_per_dot_from_each_mass(self):
         w = Weighing(
             large_amount=0.3,
             large_dot_count=10,
             small_amount=0.02,
             small_dot_count=20,
             large_mass_mg=12.0,
-            total_mass_mg=20.0,
+            small_mass_mg=8.0,
             density_mg_per_ul=4.0,
             rotations_per_ul=40.0,
             dispense_offset_ul=0.0,
@@ -133,7 +134,7 @@ class TestWeighing:
         w = Weighing.from_plan(
             plan,
             large_mass_mg=1.0,
-            total_mass_mg=2.0,
+            small_mass_mg=1.0,
             density_mg_per_ul=DENSITY,
             rotations_per_ul=40.0,
             dispense_offset_ul=0.0,
@@ -157,7 +158,7 @@ class TestWeighing:
                 small_amount=0.02,
                 small_dot_count=1,
                 large_mass_mg=1.0,
-                total_mass_mg=2.0,
+                small_mass_mg=1.0,
                 density_mg_per_ul=0.0,
                 rotations_per_ul=40.0,
                 dispense_offset_ul=0.0,
@@ -216,30 +217,16 @@ class TestFitDispense:
         assert message is not None
         assert expected in message
 
-    def test_total_not_above_large_returns_reason(self):
-        w = _weighing()
-        w = _with_total(w, w.large_mass_mg)
-
-        fit, message = fit_dispense(w)
-
-        assert fit is None
-        assert message is not None
-        assert "累計質量" in message
-
     def test_small_dots_heavier_than_large_returns_reason(self):
         # 大きい点より小さい点の方が 1 点あたり重い → G <= 0
         w = _weighing()
-        w = _with_total(w, w.large_mass_mg * 6)
+        w = attrs.evolve(w, small_mass_mg=w.large_mass_mg * 6)
 
         fit, message = fit_dispense(w)
 
         assert fit is None
         assert message is not None
         assert "傾き" in message
-
-
-def _with_total(w: Weighing, total: float) -> Weighing:
-    return attrs.evolve(w, total_mass_mg=total)
 
 
 class TestDispenseFitConverged:
@@ -286,7 +273,7 @@ class TestDispenseFitConverged:
 class TestWriteWeighingsCsv:
     def test_one_row_per_round_and_blank_result_when_not_fitted(self, tmp_path: Path):
         good = _weighing(gain=1.1)
-        bad = _with_total(good, good.large_mass_mg)
+        bad = attrs.evolve(good, small_mass_mg=good.large_mass_mg * 6)
         path = tmp_path / "out.csv"
 
         write_weighings_csv(path, [good, bad])

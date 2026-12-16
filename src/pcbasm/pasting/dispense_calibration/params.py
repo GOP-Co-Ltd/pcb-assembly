@@ -17,7 +17,7 @@ _INT_FIELDS = frozenset({"large_dot_count", "small_dot_count"})
 class DispenseCalibrationParams:
     """吐出量の校正ジョブの入力パラメータ.
 
-    大小 2 種の点を銅板に打ち、累計 2 回の計量から ``rotations_per_ul`` と
+    大小 2 種の点を銅板に打ち、2 回の計量から ``rotations_per_ul`` と
     ``dispense_offset_ul`` を求める。
     web ジョブの ``ParamSpec`` 既定値はこのクラスの既定値を参照する。
     実行中に変えた値は、:meth:`from_mapping` で各ラウンドの先頭に読み直す。

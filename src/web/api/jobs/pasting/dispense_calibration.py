@@ -1,6 +1,6 @@
 """吐出量の校正ジョブ.
 
-大小 2 種の点を打ち、累計 2 回の計量から rotations_per_ul と dispense_offset_ul を求める。
+大小 2 種の点を打ち、2 回の計量から rotations_per_ul と dispense_offset_ul を求める。
 
 計画・あてはめ・図・CSV・機械手順は :mod:`pcbasm.pasting.dispense_calibration` に置き、ここは
 prompt / 進捗 / 中断とラウンドの流れ、成果物の出力だけを担う。
@@ -285,7 +285,10 @@ def _weigh(
     number: int,
     density: float,
 ) -> Weighing | None:
-    """タール → 大きい点 → M1 → 小さい点 → M2 の 1 ラウンドを行う（中止したら None）."""
+    """タール → 大きい点 → M1 → タール → 小さい点 → M2 の 1 ラウンドを行う（中止したら None）.
+
+    タールのたびに銅板を拭くので、大小とも格子の始点から打つ。
+    """
     large, small = plan.large, plan.small
     round_label = f"[ラウンド {number}]"
     if not ctx.confirm(
@@ -305,29 +308,24 @@ def _weigh(
         return None
 
     if not ctx.confirm(
-        f"{round_label} 銅板をタールせずに装置へ戻し、続行を押してください。"
+        f"{round_label} 銅板を拭いて電子天秤に載せ、タール（ゼロ）してから装置へ戻し、"
+        "続行を押してください。"
         f"続行すると小さい点 {small.amount_ul:.4f} uL × {small.dot_count} 点を打ちます"
     ):
         return None
     _deposit(ctx, procedure, small, f"{round_label} 小さい点")
     _retreat(ctx, procedure, params)
-    small_expected = small.amount_ul * small.dot_count * density
-    while True:
-        total_mass = ctx.ask_positive(
-            f"{round_label} 大小の点を合わせた累計質量 (mg) を入力"
-            f"（大きい点 {large_mass:g} mg を含む。小さい点の指令 "
-            f"{small_expected:.3f} mg 相当）",
-            cancel_label="中止",
-        )
-        if total_mass is None:
-            return None
-        if total_mass > large_mass:
-            break
-        ctx.log(f"累計質量は大きい点の質量 {large_mass:g} mg より大きくしてください")
+    small_mass = ctx.ask_positive(
+        f"{round_label} 小さい点 {small.dot_count} 点の質量 (mg) を入力"
+        f"（指令 {small.amount_ul * small.dot_count * density:.3f} mg 相当）",
+        cancel_label="中止",
+    )
+    if small_mass is None:
+        return None
     return Weighing.from_plan(
         plan,
         large_mass_mg=large_mass,
-        total_mass_mg=total_mass,
+        small_mass_mg=small_mass,
         density_mg_per_ul=density,
         rotations_per_ul=procedure.rotations_per_ul,
         dispense_offset_ul=procedure.dispense_offset_ul,

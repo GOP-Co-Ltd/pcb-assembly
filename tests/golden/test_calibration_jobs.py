@@ -103,7 +103,7 @@ def _prompt_sounds(audio_player: FakeAudioPlayer) -> int:
 
 
 def _expected_fit(
-    *, rpu0: float, c0: float, large_mass: float, total_mass: float
+    *, rpu0: float, c0: float, large_mass: float, small_mass: float
 ) -> DispenseFit:
     """Density 3.78 と :data:`DOT_PARAMS` の大小の点の計量からのあてはめ."""
     fit, message = fit_dispense(
@@ -113,7 +113,7 @@ def _expected_fit(
             small_amount=0.02,
             small_dot_count=3,
             large_mass_mg=large_mass,
-            total_mass_mg=total_mass,
+            small_mass_mg=small_mass,
             density_mg_per_ul=3.78,
             rotations_per_ul=rpu0,
             dispense_offset_ul=c0,
@@ -134,7 +134,7 @@ DOT_PARAMS = {
 }
 # 指令どおりの質量（0.3 uL × 2 点、0.02 uL × 3 点、密度 3.78 mg/uL）
 IDEAL_LARGE_MASS = 0.3 * 2 * 3.78
-IDEAL_TOTAL_MASS = IDEAL_LARGE_MASS + 0.02 * 3 * 3.78
+IDEAL_SMALL_MASS = 0.02 * 3 * 3.78
 
 
 @pytest.mark.slow
@@ -169,9 +169,9 @@ class TestDispenseCalibration:
         manager.submit_command({"type": "extrude", "amount": 0.1})
         manager.submit_command({"type": "finish"})
         answered: set[str] = set()
-        # ラウンド 1: 大きい点を打って M1、小さい点を打って M2（累計）。
+        # ラウンド 1: 大きい点を打って M1、拭いてタールし小さい点を打って M2。
         # 質量を指令量に比例させず、c ≠ 0 にして offset の差し替えも G-code に表す
-        for answer in (True, 2.0, True, 2.3):
+        for answer in (True, 2.0, True, 0.3):
             answer_next_prompt(record, manager, answer, answered)
         before = _prompt_sounds(audio_player)
         answer_next_prompt(record, manager, "反映して再計測", answered)
@@ -183,17 +183,17 @@ class TestDispenseCalibration:
         )
         manager.submit_command({"type": "extrude", "amount": 0.1})
         manager.submit_command({"type": "finish"})
-        for answer in (True, IDEAL_LARGE_MASS, True, IDEAL_TOTAL_MASS, "反映して終了"):
+        for answer in (True, IDEAL_LARGE_MASS, True, IDEAL_SMALL_MASS, "反映して終了"):
             answer_next_prompt(record, manager, answer, answered)
         finish(job_backend, record)
 
-        first = _expected_fit(rpu0=rpu0, c0=c0, large_mass=2.0, total_mass=2.3)
+        first = _expected_fit(rpu0=rpu0, c0=c0, large_mass=2.0, small_mass=0.3)
         assert round(first.dispense_offset_ul, 6) != 0.0
         second = _expected_fit(
             rpu0=round(first.rotations_per_ul, 6),
             c0=round(first.dispense_offset_ul, 6),
             large_mass=IDEAL_LARGE_MASS,
-            total_mass=IDEAL_TOTAL_MASS,
+            small_mass=IDEAL_SMALL_MASS,
         )
         assert second.converged()
         # machine.toml には 6 桁に丸めて書く
@@ -234,7 +234,7 @@ class TestDispenseCalibration:
         plate_shapes: Callable[[float, float], list[Polygon]],
         scenario: Scenario,
     ):
-        """累計質量が大きい点以下なら尋ね直され、反映せず終えると machine.toml は変わらない."""
+        """反映せず終えると machine.toml は変わらない."""
         mount_camera(
             scene_camera(
                 machine_klipper, scenario.rotation, shapes=plate_shapes(40.0, 40.0)
@@ -247,8 +247,7 @@ class TestDispenseCalibration:
         manager.submit_command({"type": "extrude", "amount": 0.1})
         manager.submit_command({"type": "finish"})
         answered: set[str] = set()
-        # 1 回目の累計質量（1.5 mg）は大きい点（2.0 mg）以下なので、尋ね直される
-        for answer in (True, 2.0, True, 1.5, 2.2, "反映せず終了"):
+        for answer in (True, 2.0, True, 0.2, "反映せず終了"):
             answer_next_prompt(record, manager, answer, answered)
         finish(job_backend, record)
 
