@@ -58,11 +58,35 @@ class Artifact:
 
 
 @attrs.frozen
+class ApplyFile:
+    """設定反映時に config/ 直下へ書き込むファイル."""
+
+    filename: str
+    content: bytes
+
+
+@attrs.frozen
+class ApplyPayload:
+    """SUCCEEDED ジョブが提示する「設定に反映」ペイロード.
+
+    Attributes:
+        label: コンソール表示用（例「canny_low = 60.0 を設定に反映」）
+        values: machine.toml の設定キー → 値
+        files: config/ へ書き込む追加ファイル
+    """
+
+    label: str
+    values: Mapping[str, ParamValue]
+    files: tuple[ApplyFile, ...] = ()
+
+
+@attrs.frozen
 class JobResult:
-    """ジョブ関数の戻り値（成果サマリ・成果物）."""
+    """ジョブ関数の戻り値（成果サマリ・成果物・設定反映ペイロード）."""
 
     summary: str | None = None
     artifacts: tuple[Artifact, ...] = ()
+    apply: ApplyPayload | None = None
 
 
 class JobStatus(enum.StrEnum):
@@ -84,7 +108,8 @@ class JobStatus(enum.StrEnum):
 class JobRecord:
     """直近 1 件のジョブ状態（mutable、JobManager がロック保護で更新する）.
 
-    更新系メソッド（set_*、finish、append_log）は実行基盤の内部専用で、外部からは read プロパティのみ参照する。
+    更新系メソッド（set_* / finish / append_log / consume_apply）は実行基盤の内部専用。
+    外部からは read プロパティのみ参照する。
     """
 
     def __init__(
@@ -105,6 +130,7 @@ class JobRecord:
         self._progress_stage: str | None = None
         self._progress_percent: float | None = None
         self._pending_prompt: tuple[str, PromptSpec] | None = None
+        self._apply_consumed = False
         # 実測のタクトタイム（開始から stop_clock まで）
         self._started_at = time.monotonic()
         self._finished_at: float | None = None
@@ -165,6 +191,17 @@ class JobRecord:
         with self._lock:
             return self._pending_prompt
 
+    @property
+    def apply_available(self) -> bool:
+        """「設定に反映」が可能か（SUCCEEDED + payload あり + 未消費）."""
+        with self._lock:
+            return (
+                self._status is JobStatus.SUCCEEDED
+                and self._result is not None
+                and self._result.apply is not None
+                and not self._apply_consumed
+            )
+
     # --- 以下は実行基盤の内部専用の更新メソッド ---
 
     def set_status(self, status: JobStatus) -> None:
@@ -212,3 +249,7 @@ class JobRecord:
     def set_pending_prompt(self, pending: tuple[str, PromptSpec] | None) -> None:
         with self._lock:
             self._pending_prompt = pending
+
+    def consume_apply(self) -> None:
+        with self._lock:
+            self._apply_consumed = True

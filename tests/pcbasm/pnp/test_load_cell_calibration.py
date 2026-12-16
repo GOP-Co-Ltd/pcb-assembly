@@ -53,5 +53,5 @@ class TestDescribe:
 
 class TestSettingKey:
     def test_is_a_setting_page_key(self):
-        """反映の書き込みは設定ページの項目しか受け付けない."""
+        """Apply の書き込みは設定ページの項目しか受け付けない."""
         assert COUNTS_PER_GRAM_KEY in {field.key for field in setting_fields()}

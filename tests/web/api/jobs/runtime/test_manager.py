@@ -20,8 +20,8 @@
 - ログはリングバッファ（log_capacity）
 - 排他: 装置を使わないジョブも含め、実行中は装置ロックを保持、終端後に解放。実行中の開始は BusyError で、走っているジョブの成果物は消さない
 - 直近 1 件のみ保持: 新 start で旧 record 置換 + 旧成果物ディレクトリ削除
-- confirm_apply: 「反映して終了」で machine.toml（と config 直下のファイル）へ書いて True、
-  「反映せず終了」・中止では書かない。書き込みに失敗したら理由を添えて尋ね直す
+- Apply: SUCCEEDED + payload のみ取得可。mark_applied / discard / 新ジョブ開始で
+  LookupError
 - shutdown: 実行中ジョブを ABORTED にして join（冪等）
 """
 
@@ -50,7 +50,7 @@ from web.api.env import Env
 from web.api.jobs.runtime.catalog import JobCatalog, ParamSpec
 from web.api.jobs.runtime.context import JobContext, prompt_payload
 from web.api.jobs.runtime.manager import JobManager
-from web.api.jobs.runtime.record import JobResult, JobStatus, PromptSpec
+from web.api.jobs.runtime.record import ApplyPayload, JobResult, JobStatus, PromptSpec
 from web.api.lock import BusyError
 
 
@@ -754,180 +754,107 @@ class TestSingleRecordRetention:
         assert not first_dir.exists()
 
 
-class TestConfirmApply:
-    """ctx.confirm_apply: 結果が出た後、ジョブを終える前に「反映して終了 / 反映せず終了」を尋ねる."""
+class TestApply:
+    """計測結果の Apply / Discard."""
 
-    _VALUES = {"alignment.canny_low": 60.0}
+    _PAYLOAD = ApplyPayload(
+        label="canny_low = 60.0 を設定に反映",
+        values={"alignment.canny_low": 60.0},
+    )
 
-    def _register_confirming(
+    def _run_with_payload(
         self,
+        manager: JobManager,
         catalog: JobCatalog,
-        values: dict[str, float | bool | int | str],
-        *,
-        files: dict[str, bytes] | None = None,
-    ) -> list[bool]:
-        results: list[bool] = []
-
+        payload: ApplyPayload | None,
+    ):
         def run(ctx: JobContext) -> JobResult:
-            results.append(ctx.confirm_apply("計測しました", values, files=files))
-            return JobResult(summary="計測完了")
+            return JobResult(summary="計測完了", apply=payload)
 
         _register(catalog, run, name="measuring")
-        return results
-
-    def test_apply_and_finish_writes_machine_toml(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        results = self._register_confirming(catalog, dict(self._VALUES))
         record = manager.start("measuring", {})
-
-        spec = answer_next_prompt(record, manager, True, set())
         wait_until(lambda: record.status.terminal)
+        assert record.status == JobStatus.SUCCEEDED
+        return record
 
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert results == [True]
-        assert spec.kind == "confirm"
-        assert spec.true_label == "反映して終了"
-        assert spec.false_label == "反映せず終了"
-        assert "計測しました" in spec.message
-        assert "alignment.canny_low = 60.0" in spec.message
-        assert "canny_low = 60.0" in (config_dir / "machine.toml").read_text()
-        log = "\n".join(record.log_lines)
-        assert "machine.toml へ反映しました" in log
-        assert "alignment.canny_low = 60.0" in log
-
-    def test_keep_and_finish_leaves_machine_toml(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        before = (config_dir / "machine.toml").read_text()
-        results = self._register_confirming(catalog, dict(self._VALUES))
-        record = manager.start("measuring", {})
-
-        answer_next_prompt(record, manager, False, set())
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert results == [False]
-        assert (config_dir / "machine.toml").read_text() == before
-        assert "反映せず終了" in "\n".join(record.log_lines)
-
-    def test_job_does_not_finish_while_waiting(
+    def test_apply_payload_available_after_success(
         self, manager: JobManager, catalog: JobCatalog
     ):
-        self._register_confirming(catalog, dict(self._VALUES))
-        record = manager.start("measuring", {})
+        record = self._run_with_payload(manager, catalog, self._PAYLOAD)
 
-        wait_until(lambda: record.status == JobStatus.WAITING_INPUT)
-        assert not record.status.terminal
+        assert record.apply_available is True
+        payload = manager.apply_payload()
+        assert payload.values == {"alignment.canny_low": 60.0}
 
-        answer_next_prompt(record, manager, False, set())
-        wait_until(lambda: record.status.terminal)
-
-    def test_abort_while_waiting_writes_nothing(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        before = (config_dir / "machine.toml").read_text()
-        self._register_confirming(catalog, dict(self._VALUES))
-        record = manager.start("measuring", {})
-        wait_until(lambda: record.status == JobStatus.WAITING_INPUT)
-
-        manager.request_abort()
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.ABORTED
-        assert (config_dir / "machine.toml").read_text() == before
-
-    def test_files_are_saved_in_config_dir_and_listed(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        self._register_confirming(
-            catalog,
-            {"camera.calibration_file": "cal_new.json"},
-            files={"cal_new.json": b'{"k": 1}'},
-        )
-        record = manager.start("measuring", {})
-
-        spec = answer_next_prompt(record, manager, True, set())
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert "cal_new.json" in spec.message
-        assert (config_dir / "cal_new.json").read_bytes() == b'{"k": 1}'
-        assert "cal_new.json" in (config_dir / "machine.toml").read_text()
-
-    def test_failed_write_asks_again_and_keeping_finishes(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        before = (config_dir / "machine.toml").read_text()
-        results = self._register_confirming(catalog, {"alignment.canny_low": "abc"})
-        record = manager.start("measuring", {})
-        answered: set[str] = set()
-
-        answer_next_prompt(record, manager, True, answered)
-        second = answer_next_prompt(record, manager, False, answered)
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert results == [False]
-        assert second.message.startswith("反映できませんでした")
-        assert "machine.toml へ反映できませんでした" in "\n".join(record.log_lines)
-        assert (config_dir / "machine.toml").read_text() == before
-
-    def test_file_write_failure_keeps_toml_and_can_be_retried(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        """同名のディレクトリで保存に失敗しても TOML は変わらず、直して押し直すと書ける."""
-        before = (config_dir / "machine.toml").read_text()
-        blocker = config_dir / "cal_new.json"
-        blocker.mkdir()
-        results = self._register_confirming(
-            catalog,
-            {"camera.calibration_file": "cal_new.json"},
-            files={"cal_new.json": b'{"k": 1}'},
-        )
-        record = manager.start("measuring", {})
-        answered: set[str] = set()
-
-        answer_next_prompt(record, manager, True, answered)
-        wait_until(
-            lambda: (pending := record.pending_prompt) is not None
-            and pending[0] not in answered
-        )
-        assert (config_dir / "machine.toml").read_text() == before
-        blocker.rmdir()
-        second = answer_next_prompt(record, manager, True, answered)
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert results == [True]
-        assert second.message.startswith("反映できませんでした")
-        assert (config_dir / "cal_new.json").read_bytes() == b'{"k": 1}'
-        assert "cal_new.json" in (config_dir / "machine.toml").read_text()
-
-    def test_values_are_listed_without_losing_digits(
+    def test_mark_applied_consumes_payload(
         self, manager: JobManager, catalog: JobCatalog
     ):
-        self._register_confirming(
-            catalog,
-            {
-                "alignment.canny_low": 123.4567,
-                "alignment.edge_overlay": True,
-            },
-        )
-        record = manager.start("measuring", {})
+        self._run_with_payload(manager, catalog, self._PAYLOAD)
+        manager.apply_payload()
 
-        spec = answer_next_prompt(record, manager, False, set())
+        manager.mark_applied()
+
+        with pytest.raises(LookupError):
+            manager.apply_payload()
+
+    def test_discard_invalidates_payload_and_is_idempotent(
+        self, manager: JobManager, catalog: JobCatalog
+    ):
+        self._run_with_payload(manager, catalog, self._PAYLOAD)
+
+        manager.discard()
+        manager.discard()  # 冪等
+
+        with pytest.raises(LookupError):
+            manager.apply_payload()
+
+    def test_succeeded_without_payload_raises_lookup_error(
+        self, manager: JobManager, catalog: JobCatalog
+    ):
+        record = self._run_with_payload(manager, catalog, None)
+
+        assert record.apply_available is False
+        with pytest.raises(LookupError):
+            manager.apply_payload()
+
+    def test_failed_job_has_no_payload(self, manager: JobManager, catalog: JobCatalog):
+        def run(ctx: JobContext) -> None:
+            raise RuntimeError("失敗")
+
+        _register(catalog, run, name="failing")
+        record = manager.start("failing", {})
         wait_until(lambda: record.status.terminal)
 
-        assert "alignment.canny_low = 123.4567" in spec.message
-        assert "alignment.edge_overlay = true" in spec.message
-        assert "config に保存するファイル" not in spec.message
+        assert record.status == JobStatus.FAILED
+        with pytest.raises(LookupError):
+            manager.apply_payload()
+
+    def test_new_job_start_invalidates_payload(
+        self, manager: JobManager, catalog: JobCatalog, camera_backend: Backend
+    ):
+        self._run_with_payload(manager, catalog, self._PAYLOAD)
+        # 終端の確定は駐機とロック解放より前なので、解放を待ってから次を始める
+        wait_until(lambda: camera_backend.lock.owner is None)
+        _register(catalog, lambda ctx: None, name="next_job")
+
+        record = manager.start("next_job", {})
+        wait_until(lambda: record.status.terminal)
+
+        with pytest.raises(LookupError):
+            manager.apply_payload()
+
+    def test_apply_payload_without_any_job_raises_lookup_error(
+        self, manager: JobManager
+    ):
+        with pytest.raises(LookupError):
+            manager.apply_payload()
 
 
 class TestApplyMachineSettingsFromWorker:
     """ctx.apply_machine_settings による実行中の machine.toml 即時書き込み.
 
-    吐出量キャリブレーションが採用値をジョブ完了を待たずに永続化する経路（中止・失敗で計測結果を失わないための契約）。
+    吐出量キャリブレーションが採用値をジョブ完了（と Apply 操作）を待たずに
+    永続化する経路（中止・失敗で計測結果を失わないための契約）。
     """
 
     def test_running_job_writes_machine_toml_before_termination(
@@ -953,22 +880,6 @@ class TestApplyMachineSettingsFromWorker:
         gate.set()
         wait_until(lambda: record.status.terminal)
         assert record.status == JobStatus.SUCCEEDED
-
-    def test_files_are_saved_with_the_values(
-        self, manager: JobManager, catalog: JobCatalog, config_dir: Path
-    ):
-        def run(ctx: JobContext) -> None:
-            ctx.apply_machine_settings(
-                {"camera.calibration_file": "cal_now.json"},
-                files={"cal_now.json": b"{}"},
-            )
-
-        _register(catalog, run)
-        record = manager.start("synthetic", {})
-        wait_until(lambda: record.status.terminal)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert (config_dir / "cal_now.json").read_bytes() == b"{}"
 
     def test_unknown_key_fails_the_job(self, manager: JobManager, catalog: JobCatalog):
         def run(ctx: JobContext) -> None:

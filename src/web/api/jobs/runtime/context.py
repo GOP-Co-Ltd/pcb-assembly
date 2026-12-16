@@ -31,12 +31,7 @@ from web.api.jobs.runtime.record import (
     ParamValue,
     PromptSpec,
 )
-from web.api.machine_config import InvalidSettingError
 from web.api.selection import BoardCache
-
-# 反映確認のボタン名（dispense_calibration の選択肢と揃える）
-_APPLY_AND_FINISH = "反映して終了"
-_KEEP_AND_FINISH = "反映せず終了"
 
 # next_command 待機を強制的に JobAborted 化するための番兵
 _ABORT_SENTINEL: Any = object()
@@ -72,9 +67,7 @@ class JobChannel:
         record: JobRecord,
         camera: CameraFeed,
         publish: Callable[[Event], None],
-        apply_settings: Callable[
-            [Mapping[str, ParamValue], Mapping[str, bytes] | None], None
-        ],
+        apply_settings: Callable[[Mapping[str, ParamValue]], None],
         notify_operator: Callable[[], None] = lambda: None,
     ) -> None:
         self.record = record
@@ -93,14 +86,9 @@ class JobChannel:
 
     # --- ワーカー側（JobContext が呼ぶ） ---
 
-    def apply_machine_settings(
-        self,
-        values: Mapping[str, ParamValue],
-        *,
-        files: Mapping[str, bytes] | None = None,
-    ) -> None:
+    def apply_machine_settings(self, values: Mapping[str, ParamValue]) -> None:
         """選択マシンの machine.toml へ即時書き込む（ワーカーからの確定値反映用）."""
-        self._apply_settings(values, files)
+        self._apply_settings(values)
 
     def log(self, message: str) -> None:
         self.record.append_log(message)
@@ -362,66 +350,17 @@ class JobContext(ProcedureHooks):
             label=label, path=f"{self._artifacts_dir.name}/{filename}", kind=kind
         )
 
-    def apply_machine_settings(
-        self,
-        values: Mapping[str, ParamValue],
-        *,
-        files: Mapping[str, bytes] | None = None,
-    ) -> None:
+    def apply_machine_settings(self, values: Mapping[str, ParamValue]) -> None:
         """選択マシンの machine.toml へ設定項目を即時書き込む.
 
-        キャリブレーション値の確定時など、ジョブ完了を待たずに計測結果を
-        永続化する用途。``files`` は config 直下へ保存する追加ファイル
-        （ファイル名 → 内容）。書き込み後は "state_changed" が発行され、
-        設定画面等が追従する。
+        キャリブレーション値の確定時など、ジョブ完了（と Apply 操作）を
+        待たずに計測結果を永続化する用途。書き込み後は "state_changed" が
+        発行され、設定画面等が追従する。
 
         Raises:
             InvalidSettingError: 未知のキー・不正な値の場合
         """
-        self._channel.apply_machine_settings(values, files=files)
-
-    def confirm_apply(
-        self,
-        description: str,
-        values: Mapping[str, ParamValue],
-        *,
-        files: Mapping[str, bytes] | None = None,
-    ) -> bool:
-        """計測結果を machine.toml へ反映するかを「反映して終了 / 反映せず終了」で尋ねる.
-
-        ジョブを終える直前に呼ぶ。答えるまでジョブは終わらない。
-        ``description`` は句点で終えない（ヘルパーが句点でつなぐ）。
-        書き込みに失敗したら理由を出して再び尋ねる。
-
-        Returns:
-            反映して書き込んだら True、反映せず終了なら False
-
-        Raises:
-            JobAborted: 待機中に abort された場合（書き込まない）
-        """
-        listing = "、".join(f"{key} = {_value_text(v)}" for key, v in values.items())
-        body = f"{description}。machine.toml に書く値: {listing}"
-        names = ", ".join(files) if files else ""
-        if names:
-            body += f"。config に保存するファイル: {names}"
-        failure = ""
-        while True:
-            if self.confirm(
-                failure + body,
-                true_label=_APPLY_AND_FINISH,
-                false_label=_KEEP_AND_FINISH,
-            ):
-                try:
-                    self.apply_machine_settings(values, files=files)
-                except (InvalidSettingError, OSError) as exc:
-                    self.log(f"machine.toml へ反映できませんでした: {exc}")
-                    failure = f"反映できませんでした（{exc}）。"
-                    continue
-                saved = f"（{names} を config に保存）" if names else ""
-                self.log(f"machine.toml へ反映しました: {listing}{saved}")
-                return True
-            self.log("反映せず終了します（machine.toml は変わりません）")
-            return False
+        self._channel.apply_machine_settings(values)
 
     @override
     def log(self, message: str) -> None:
@@ -617,17 +556,6 @@ class JobContext(ProcedureHooks):
         """
         with self._channel.hold_camera() as hub:
             yield hub.subscribe()
-
-
-def _value_text(value: ParamValue) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
-def applied_note(applied: bool) -> str:
-    """反映したか否かを summary 末尾へ足す短い文言."""
-    return "machine.toml 反映済み" if applied else "反映せず終了"
 
 
 def prompt_payload(prompt_id: str, spec: PromptSpec) -> dict[str, Any]:

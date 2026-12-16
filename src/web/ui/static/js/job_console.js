@@ -402,6 +402,14 @@
         artifactsEl.appendChild(link);
       }
     }
+
+    const applyEl = el("jc-apply");
+    if (job.apply_available && job.result?.apply) {
+      applyEl.hidden = false;
+      el("jc-apply-label").textContent = job.result.apply.label;
+    } else {
+      applyEl.hidden = true;
+    }
   }
 
   // ---- プロンプトモーダル ----
@@ -528,6 +536,34 @@
 
     el("jc-abort").addEventListener("click", () => {
       window.webui.jobs.abort();
+    });
+
+    el("jc-apply-btn").addEventListener("click", async () => {
+      if (!ownsJob(currentJob) || !currentJob.apply_available) return;
+      const expectedJobId = currentJob?.id;
+      try {
+        const data = await api("POST", "/api/jobs/last/apply", {
+          expected_job_id: expectedJobId,
+        });
+        toast(`設定に反映しました: ${JSON.stringify(data.applied)}`);
+        if (currentJob?.id === expectedJobId) el("jc-apply").hidden = true;
+      } catch (err) {
+        toast(err.message, false);
+      }
+    });
+
+    el("jc-discard-btn").addEventListener("click", async () => {
+      if (!ownsJob(currentJob) || !currentJob.apply_available) return;
+      const expectedJobId = currentJob?.id;
+      try {
+        await api("POST", "/api/jobs/last/discard", {
+          expected_job_id: expectedJobId,
+        });
+        toast("計測結果を破棄しました");
+        if (currentJob?.id === expectedJobId) el("jc-apply").hidden = true;
+      } catch (err) {
+        toast(err.message, false);
+      }
     });
   }
 

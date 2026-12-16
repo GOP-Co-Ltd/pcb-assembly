@@ -1,7 +1,7 @@
 """load_cell_calibrate ジョブの仕様テスト（新ファームの機体、FakeMotionStage）.
 
 - 何も載せずにタール → 既知の重さを載せて「測る」→ 重さ [g] を入力 → counts_per_gram を出す
-- 最後に「反映して終了」を選ぶと [pnp.motion.load_cell] の counts_per_gram が machine.toml に入り、「反映せず終了」なら入らない
+- 結果の Apply の値は [pnp.motion.load_cell] の counts_per_gram で、設定ページと同じ書き込みで machine.toml に入る
 - 重さの差が小さすぎれば、理由をログに出して載せるところからやり直す
 - 差が負（押す向きと逆の荷重）でも絶対値で求め、ログに符号の意味を出す
 - ジョブの間は自動のタールを止め、終われば（失敗でも）戻す
@@ -113,18 +113,12 @@ def _finish(record: JobRecord) -> None:
     wait_until(lambda: record.status.terminal, timeout=30.0)
 
 
-def _counts_per_gram(backend: Backend) -> float:
-    motion = backend.machine_config.machine().pnp.motion  # type: ignore[union-attr]
-    assert motion is not None and motion.load_cell is not None
-    return motion.load_cell.counts_per_gram
-
-
 def _log(record: JobRecord) -> str:
     return "\n".join(record.log_lines)
 
 
 class TestLoadCellCalibrateJob:
-    def test_tare_then_measure_yields_counts_per_gram_and_applying_writes_it(
+    def test_tare_then_measure_yields_counts_per_gram_and_apply_writes_it(
         self, manager: JobManager, backend: Backend, stage: FakeMotionStage
     ):
         stage.set_load(7.0)  # タール（ステージの自重など）
@@ -134,46 +128,24 @@ class TestLoadCellCalibrateJob:
         tare = operator.tare(stage)
         assert tare.true_label == "タール"
         operator.measure(stage, 107.0, 100.0)
-        confirm = operator.answer(True)
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        assert (confirm.true_label, confirm.false_label) == (
-            "反映して終了",
-            "反映せず終了",
-        )
-        assert f"{COUNTS_PER_GRAM_KEY} = 2000.0" in confirm.message
+        payload = manager.apply_payload()
+        assert payload.values == {COUNTS_PER_GRAM_KEY: 2000.0}
         assert record.result is not None and record.result.summary is not None
         assert "2000.00" in record.result.summary
-        assert "machine.toml 反映済み" in record.result.summary
         # 開いているステージは machine.toml を読み直さない
         assert "再起動" in _log(record)
 
+        backend.machine_config.write(payload.values)
         motion = backend.machine_config.machine().pnp.motion  # type: ignore[union-attr]
         assert motion is not None and motion.load_cell is not None
         assert motion.load_cell.counts_per_gram == 2000.0
         assert motion.load_cell.sclk_pin == "gpio0"
 
-    def test_keep_and_finish_leaves_counts_per_gram(
-        self, manager: JobManager, backend: Backend, stage: FakeMotionStage
-    ):
-        before = _counts_per_gram(backend)
-        record = manager.start("load_cell_calibrate", {})
-        operator = _Operator(record, manager)
-        operator.tare(stage)
-
-        operator.measure(stage, 100.0, 100.0)
-        operator.answer(False)
-        _finish(record)
-
-        assert record.status == JobStatus.SUCCEEDED, record.error
-        assert record.result is not None and record.result.summary is not None
-        assert "反映せず終了" in record.result.summary
-        assert _counts_per_gram(backend) == before
-        assert "再起動" not in _log(record)
-
     def test_too_small_a_change_asks_to_measure_again(
-        self, manager: JobManager, backend: Backend, stage: FakeMotionStage
+        self, manager: JobManager, stage: FakeMotionStage
     ):
         record = manager.start("load_cell_calibrate", {})
         operator = _Operator(record, manager)
@@ -181,26 +153,24 @@ class TestLoadCellCalibrateJob:
 
         operator.measure(stage, 0.1, 0.1)  # 200 counts
         operator.measure(stage, 50.0, 50.0)
-        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
         assert "小さすぎ" in _log(record)
-        assert _counts_per_gram(backend) == 2000.0
+        assert manager.apply_payload().values == {COUNTS_PER_GRAM_KEY: 2000.0}
 
     def test_a_load_against_the_pressing_direction_is_calibrated_by_its_magnitude(
-        self, manager: JobManager, backend: Backend, stage: FakeMotionStage
+        self, manager: JobManager, stage: FakeMotionStage
     ):
         record = manager.start("load_cell_calibrate", {})
         operator = _Operator(record, manager)
         operator.tare(stage)
 
         operator.measure(stage, -20.0, 20.0)
-        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        assert _counts_per_gram(backend) == 2000.0
+        assert manager.apply_payload().values == {COUNTS_PER_GRAM_KEY: 2000.0}
         assert "押す向きと逆" in _log(record)
 
     def test_auto_tare_is_suspended_from_the_tare_to_the_end(
@@ -211,7 +181,6 @@ class TestLoadCellCalibrateJob:
         operator.tare(stage)
 
         operator.measure(stage, 50.0, 50.0)
-        operator.answer(False)  # 反映せず終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
@@ -231,7 +200,7 @@ class TestLoadCellCalibrateJob:
         assert stage.commands[-1] == "resume_auto_tare"
 
     def test_a_bad_sample_while_measuring_asks_to_measure_again(
-        self, manager: JobManager, backend: Backend, stage: FakeMotionStage
+        self, manager: JobManager, stage: FakeMotionStage
     ):
         record = manager.start("load_cell_calibrate", {})
         operator = _Operator(record, manager)
@@ -242,11 +211,10 @@ class TestLoadCellCalibrateJob:
         wait_until(lambda: "READ_TOO_LONG" in _log(record))
         stage.set_load_error(None)
         operator.measure(stage, 50.0, 50.0)
-        operator.answer(True)  # 反映して終了
         _finish(record)
 
         assert record.status == JobStatus.SUCCEEDED, record.error
-        assert _counts_per_gram(backend) == 2000.0
+        assert manager.apply_payload().values == {COUNTS_PER_GRAM_KEY: 2000.0}
         assert stage.commands.count("tare") == 1
 
     def test_a_shutdown_while_measuring_fails_the_job(
@@ -263,8 +231,8 @@ class TestLoadCellCalibrateJob:
         assert record.status == JobStatus.FAILED
         assert stage.commands[-1] == "resume_auto_tare"
 
-    def test_writing_rejects_a_value_the_setting_page_rejects(self, backend: Backend):
-        """設定ページの項目検査（正の数）が、反映の値にも効く."""
+    def test_apply_rejects_a_value_the_setting_page_rejects(self, backend: Backend):
+        """設定ページの項目検査（正の数）が、Apply の値にも効く."""
         with pytest.raises(InvalidSettingError):
             backend.machine_config.write({COUNTS_PER_GRAM_KEY: 0.0})
 

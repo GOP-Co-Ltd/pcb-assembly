@@ -163,7 +163,7 @@ class TestMachineInfoApi:
             # frontend / discovery の互換判定に使う値なので、`web.contract.discovery.API_VERSION`
             # を import せずリテラルで固定する（import すると同語反復になり、うっかりの
             # バンプが無音で通る）。バンプは意図的な契約変更なのでここも同時に更新する
-            "api_version": 22,
+            "api_version": 21,
             "capabilities": [{"name": "solder", "label": "はんだ塗布"}],
             "stage": "klipper",
         }
@@ -246,6 +246,8 @@ GATED_REQUESTS: list[tuple[str, str, dict[str, Any] | None]] = [
     ("post", "/api/jobs/no_such_job", {"params": {}}),
     ("post", "/api/jobs/no_such_job/param-defaults", {"values": {}}),
     ("put", "/api/jobs/current/params", {"values": {}}),
+    ("post", "/api/jobs/last/apply", None),
+    ("post", "/api/jobs/last/discard", None),
     ("put", "/api/machine_config", {"values": {}}),
     ("post", "/api/backup/history/machine-missing.toml/restore", None),
     # 機体のスピーカーを実際に鳴らす（`client` fixture は FakeAudioPlayer なので

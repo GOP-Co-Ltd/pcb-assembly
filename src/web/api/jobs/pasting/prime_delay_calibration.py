@@ -35,7 +35,7 @@ _PLATE = ParamGroup("銅板と計量")
 _DELAY = ParamGroup("prime_extra_delay の掃引")
 
 # 設定を変えずに終える選択肢
-_KEEP = "反映せず終了"
+_KEEP = "反映しない"
 
 
 def register(catalog: JobCatalog) -> None:

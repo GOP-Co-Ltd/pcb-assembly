@@ -184,7 +184,7 @@ frontend と JS はそれらを再計算しない。たとえばパッドの設�
 装置への変更操作は backend の操作権で調停され、閲覧者も緊急停止と中止を実行できる。
 UI のボタン無効化だけに依存しない。
 
-実行中の編集・対話コマンドには、ブラウザが表示しているジョブの
+実行中の編集・対話コマンド・結果の反映や破棄には、ブラウザが表示しているジョブの
 `expected_job_id` を渡し、backend が対象の一致を確認する。
 ジョブが切り替わったら未送信の編集を破棄し、次のジョブへ持ち越さない。
 
@@ -217,7 +217,7 @@ JS に `fetch()` や `new WebSocket()` を直接書かない。機体の prefix 
 | `pcbasm.machine` | `src/web/api/jobs/machine/` |
 | `pcbasm.pnp`     | `src/web/api/jobs/pnp/`     |
 
-1. ジョブのモジュールを作り、ジョブ関数と `register` を書く。関数は `JobContext` を受け取り、`pcbasm` を呼ぶ。ログ・進捗は `log` / `progress`、質問は `confirm` / `require` / `choose`（ドロップダウン）/ `choose_button`（ボタン）/ `ask_positive` で出す。計測結果を設定へ書くジョブは、終える直前に `confirm_apply` で尋ねる。
+1. ジョブのモジュールを作り、ジョブ関数と `register` を書く。関数は `JobContext` を受け取り、`pcbasm` を呼ぶ。ログ・進捗は `log` / `progress`、質問は `confirm` / `require` / `choose`（ドロップダウン）/ `choose_button`（ボタン）/ `ask_positive` で出す。
 2. `register` で `JobDefinition` を登録する。`name` はファイル名と同じ文字列にする。装置を動かさないジョブは `uses_machine=False` にする。塗布の永続データ（基板ごとの塗布設定、dataset、塗布量校正）を使うジョブは `register` で `PasteStores` を受け取る。
 3. `src/web/api/jobs/catalog.py` の `default_catalog` から `register` を呼ぶ。ここがジョブの一覧になる。機能の要るジョブは、その機能の条件の下で呼ぶ。
 4. 次節「ページを足す」の手順で、ジョブのページを足す。ページに載っていないジョブがあるとテストが失敗する。
@@ -225,7 +225,7 @@ JS に `fetch()` や `new WebSocket()` を直接書かない。機体の prefix 
 複数のジョブが使う台本の部品（基板の計測、マシン操作の command、ローディング、塗布量校正のフィットと報告）は `src/web/api/jobs/steps.py` に置く。ジョブのモジュールは別のジョブのモジュールを import しない。
 実行基盤（1 枠のジョブ、`JobContext`、カタログ、終了時の駐機と通知音）は `src/web/api/jobs/runtime/` にある。
 
-ジョブの開始・中止・質問への応答は `routers/jobs.py` の共通 API が扱う。ジョブごとの router は要らない。
+ジョブの開始・中止・結果の反映は `routers/jobs.py` の共通 API が扱う。ジョブごとの router は要らない。
 
 ### ページを足す
 

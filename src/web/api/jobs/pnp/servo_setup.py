@@ -20,8 +20,8 @@ from pcbasm.pnp.servo_setup import (
     servo_settings,
 )
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition, ParamSpec
-from web.api.jobs.runtime.context import JobContext, applied_note
-from web.api.jobs.runtime.record import JobResult
+from web.api.jobs.runtime.context import JobContext
+from web.api.jobs.runtime.record import ApplyPayload, JobResult
 
 AGAIN = "もう一度動かす"
 
@@ -55,7 +55,7 @@ def register(catalog: JobCatalog) -> None:
 
 
 def _run_servo_setup(ctx: JobContext) -> JobResult:
-    """2 台の役割を判別し、Open Close の閉じ切り・開き切りを [pnp.servo] へ反映するか尋ねる.
+    """2 台の役割を判別し、Open Close の閉じ切り・開き切りを [pnp.servo] への保存候補にする.
 
     終わったら（中止・失敗でも）バスの全サーボを脱力する。
     """
@@ -127,16 +127,18 @@ def _set_up(ctx: JobContext, bus: ServoBus) -> JobResult:
         ):
             break
 
-    summary = (
-        f"Rotation: ID {roles.rotation_id} / Open Close: ID {roles.open_close_id}"
-        f" / 閉じ切り: {span.closed_angle:g}° / 開き切り: {span.open_angle:g}°"
-        f"（開き量 {span.span_degrees:.1f}°）"
-    )
-    applied = ctx.confirm_apply(
-        "サーボの役割と開閉の範囲を決めました", servo_settings(roles, span)
-    )
     ctx.progress("完了", 100.0)
-    return JobResult(summary=f"{summary} / {applied_note(applied)}")
+    return JobResult(
+        summary=(
+            f"Rotation: ID {roles.rotation_id} / Open Close: ID {roles.open_close_id}"
+            f" / 閉じ切り: {span.closed_angle:g}° / 開き切り: {span.open_angle:g}°"
+            f"（開き量 {span.span_degrees:.1f}°）"
+        ),
+        apply=ApplyPayload(
+            label="[pnp.servo] に役割と開閉の範囲を設定",
+            values=servo_settings(roles, span),
+        ),
+    )
 
 
 def _renumber(ctx: JobContext, bus: ServoBus, ids: range) -> None:
@@ -160,8 +162,8 @@ def _renumber(ctx: JobContext, bus: ServoBus, ids: range) -> None:
     old_id, new_id = renumbered
     ctx.log(f"ID {old_id} を ID {new_id} に書き換えました")
     ctx.require(
-        f"新しく付けたサーボを ID {new_id} にしました（ここで中止しても ID は戻りません。設定ジョブの最後に"
-        "反映すると、[pnp.servo] の ID も合います）。外したサーボをつなぎ直して「探す」を押してください",
+        f"新しく付けたサーボを ID {new_id} にしました（ここで中止しても ID は戻りません。設定ジョブを最後まで"
+        "済ませると、[pnp.servo] の ID も合います）。外したサーボをつなぎ直して「探す」を押してください",
         true_label="探す",
     )
 

@@ -1,6 +1,6 @@
 """camera_calibration ジョブの仕様テスト.
 
-- チェッカーボード FakeCamera でのフル結合（prompt 往復、artifacts、反映の確認、Klipper 不通での Z best-effort = z_position None）
+- チェッカーボード FakeCamera でのフル結合（prompt 往復、artifacts、Apply payload、Klipper 不通での Z best-effort = z_position None）
 - crop は params ではなく machine.toml `[camera.crop]`（``ctx.machine.camera.crop.size``）を読む
 - 実機通し（実カメラ + 実 Klipper）は受け入れ試験（docs/acceptance.md の A4）
 
@@ -62,13 +62,12 @@ def checkerboard_manager(checkerboard_backend: Backend) -> Iterator[JobManager]:
 class TestCameraCalibrationJob:
     """camera_calibration のフル結合（FakeCamera + テスト用 config、装置なし）."""
 
-    def test_full_run_with_checkerboard_applies_the_calibration(
+    def test_full_run_with_checkerboard_yields_apply_payload(
         self,
         checkerboard_manager: JobManager,
         checkerboard_camera_settings: Env,
-        checkerboard_backend: Backend,
     ):
-        """チェッカーボード画像で撮影し、「反映して終了」で校正ファイルと設定を書いて完走する.
+        """チェッカーボード画像で SUCCEEDED まで完走し Apply payload を返す.
 
         - prompt(confirm) に True 応答で撮影 → 検出成功
         - Z は best-effort: Klipper 不通（port 7126）でも続行し z_position=None、
@@ -76,20 +75,14 @@ class TestCameraCalibrationJob:
           焦点 Z の無い校正ではジョブが開始時に止まるので、そのことも summary で伝える
         - artifacts: コーナー描画 PNG（image）+ calibration JSON（file）。
           JSON は CameraCalibration.load で読め、数値が素材と整合する
-        - 反映: 確認に「反映して終了」と答えると config に JSON ができ、camera.calibration_file が指す
+        - apply: values は camera.calibration_file のみ、files に JSON 1 件
         """
         record = checkerboard_manager.start("camera_calibration", CHECKERBOARD_PARAMS)
         answered: set[str] = set()
         answer_next_prompt(record, checkerboard_manager, True, answered)
-        confirm = answer_next_prompt(record, checkerboard_manager, True, answered)
         wait_until(lambda: record.status.terminal, timeout=30.0)
 
         assert record.status == JobStatus.SUCCEEDED
-        assert (confirm.true_label, confirm.false_label) == (
-            "反映して終了",
-            "反映せず終了",
-        )
-        assert "camera.calibration_file = " in confirm.message
         result = record.result
         assert result is not None
         assert result.summary is not None
@@ -108,55 +101,26 @@ class TestCameraCalibrationJob:
         # crop は machine.toml 由来（checkerboard_backend fixture が書いた 400x400）
         assert loaded.crop_size == CHECKERBOARD_CROP_SIZE
 
-        assert "machine.toml 反映済み" in result.summary
-        calibration_file = (
-            checkerboard_backend.machine_config.machine().camera.calibration_file
-        )
-        assert calibration_file.suffix == ".json"
-        assert calibration_file.name in confirm.message
-        assert (
-            calibration_file.parent == checkerboard_camera_settings.config_dir.resolve()
-        )
-        assert (
-            calibration_file.read_bytes()
-            == (artifacts_root / json_artifact.path).read_bytes()
-        )
-
-    def test_keep_and_finish_saves_nothing(
-        self,
-        checkerboard_manager: JobManager,
-        checkerboard_backend: Backend,
-        checkerboard_camera_settings: Env,
-    ):
-        """「反映せず終了」なら校正ファイルも設定も変わらない."""
-        before = checkerboard_backend.machine_config.machine().camera.calibration_file
-        config_dir = checkerboard_camera_settings.config_dir
-        files_before = set(config_dir.iterdir())
-        record = checkerboard_manager.start("camera_calibration", CHECKERBOARD_PARAMS)
-        answered: set[str] = set()
-        answer_next_prompt(record, checkerboard_manager, True, answered)
-        answer_next_prompt(record, checkerboard_manager, False, answered)
-        wait_until(lambda: record.status.terminal, timeout=30.0)
-
-        assert record.status == JobStatus.SUCCEEDED
-        assert record.result is not None and record.result.summary is not None
-        assert "反映せず終了" in record.result.summary
-        assert (
-            checkerboard_backend.machine_config.machine().camera.calibration_file
-            == before
-        )
-        assert set(config_dir.iterdir()) == files_before
+        assert record.apply_available is True
+        payload = checkerboard_manager.apply_payload()
+        filename = payload.values["camera.calibration_file"]
+        assert isinstance(filename, str)
+        assert filename.endswith(".json")
+        assert set(payload.values) == {"camera.calibration_file"}
+        assert len(payload.files) == 1
+        assert payload.files[0].filename == filename
 
     def test_decline_first_prompt_aborts_without_apply(
         self, checkerboard_manager: JobManager
     ):
-        """撮影確認に「いいえ」→ ABORTED（反映の確認は出ない）."""
+        """撮影確認に「いいえ」→ ABORTED（Apply なし）."""
         record = checkerboard_manager.start("camera_calibration", CHECKERBOARD_PARAMS)
         answered: set[str] = set()
         answer_next_prompt(record, checkerboard_manager, False, answered)
         wait_until(lambda: record.status.terminal, timeout=30.0)
 
         assert record.status == JobStatus.ABORTED
+        assert record.apply_available is False
 
     @pytest.mark.slow
     def test_undetectable_image_logs_warning_and_reprompts(self, manager: JobManager):

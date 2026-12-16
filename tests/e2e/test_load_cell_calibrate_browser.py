@@ -1,7 +1,4 @@
-"""ロードセルの校正（load_cell_calibrate、新ファームの機体）:
-
-ジョブの手順を進めて「反映して終了」を押すと、設定ページの値が変わる.
-"""
+"""ロードセルの校正（load_cell_calibrate、新ファームの機体）: ジョブの手順を進めて Apply すると、設定ページの値が変わる."""
 
 from collections.abc import Iterator
 
@@ -64,12 +61,11 @@ class TestLoadCellCalibrate:
         ok.click()
         page.get_by_test_id("jc-prompt-input").fill("100")
         ok.click()
-        expect(ok).to_have_text("反映して終了")
-        expect(page.get_by_test_id("jc-prompt-no")).to_have_text("反映せず終了")
-        ok.click()
         expect(page.get_by_test_id("jc-status")).to_have_attribute(
             "data-status", "succeeded"
         )
+        page.get_by_test_id("jc-apply-btn").click()
+        expect(page.get_by_test_id("jc-apply")).to_be_hidden()
 
         page.goto(f"{live_ui.base_url}/machine_config")
         page.get_by_test_id("settings-nav-pnp").click()

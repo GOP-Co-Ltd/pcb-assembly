@@ -9,8 +9,8 @@ API は `live_server`（backend 直）へ、SSR ページは `live_ui`（fronten
 プロキシ経路そのものの検証は tests/e2e/test_proxy_e2e.py が担当する。
 
 ジョブ通しの題材には検証用の ``job_demo``（uses_machine=False・実機不要）を使う。
-log / progress / prompt / prompt_resolved を一通り通すための検証用ジョブで、
-prompt 2 回（confirm → number）に応答すると SUCCEEDED を返す。
+log / progress / prompt / prompt_resolved / apply を一通り通すための検証用ジョブで、
+prompt 2 回（confirm → number）に応答すると SUCCEEDED + apply ペイロードを返す。
 """
 
 from __future__ import annotations
@@ -109,9 +109,9 @@ class TestPreviewOverRealHttp:
 
 
 class TestJobLifecycleOverWebSocket:
-    """WS /api/jobs/ws のイベント往復とジョブの通し検証."""
+    """WS /api/jobs/ws のイベント往復とジョブ → 設定反映の通し検証."""
 
-    def test_job_demo_completes(self, live_server: LiveServer):
+    def test_job_demo_completes_and_applies(self, live_server: LiveServer):
         with connect(f"{live_server.ws_url}/api/jobs/ws") as ws:
             response = httpx.post(
                 f"{live_server.base_url}/api/jobs/job_demo",
@@ -123,11 +123,25 @@ class TestJobLifecycleOverWebSocket:
             job, seen_types = _drive_job_demo(ws, number_answer=77.0)
 
         assert job["status"] == "succeeded"
+        assert job["apply_available"] is True
         assert "77" in job["result"]["summary"]
         # ジョブの全イベント種別が実ネットワーク経由で届いている
         assert {"job_status", "log", "progress", "prompt", "prompt_resolved"} <= (
             seen_types
         )
+
+        # 直近 SUCCEEDED ジョブの計測値を設定へ反映する（apply 往復）
+        apply = httpx.post(
+            f"{live_server.base_url}/api/jobs/last/apply",
+            json={"expected_job_id": job["id"]},
+            timeout=_HTTP_TIMEOUT,
+        )
+        assert apply.status_code == 200
+        assert apply.json()["applied"] == {"alignment.canny_low": 77.0}
+
+        # 隔離した tmp の machine.toml に書かれている（実機設定は汚していない）
+        machine_toml = (live_server.settings.config_dir / "machine.toml").read_text()
+        assert "canny_low = 77" in machine_toml
 
 
 class TestRuntimeParamUpdateOverWebSocket:

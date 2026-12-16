@@ -79,6 +79,7 @@ class TestHeightPlaneFrontFlow:
         wait_until(lambda: camera_backend.lock.owner is None)
 
         assert record.status == JobStatus.ABORTED
+        assert record.apply_available is False
 
     def test_planned_points_preview_stays_visible_while_confirm_waits(
         self,

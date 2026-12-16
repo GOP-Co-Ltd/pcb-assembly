@@ -1,4 +1,4 @@
-"""カメラキャリブレーションジョブ（チェッカーボードで pixel/mm を測り、反映するか尋ねる）."""
+"""カメラキャリブレーションジョブ（チェッカーボードで pixel/mm を測り、校正ファイルを保存候補にする）."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ import attrs
 from pcbasm.hal import XYZStage
 from pcbasm.vision import CheckerboardCalibrator
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition, ParamSpec
-from web.api.jobs.runtime.context import JobContext, applied_note
-from web.api.jobs.runtime.record import JobResult
+from web.api.jobs.runtime.context import JobContext
+from web.api.jobs.runtime.record import ApplyFile, ApplyPayload, JobResult
 
 # Z 取得（best-effort）のタイムアウト [sec]
 Z_QUERY_TIMEOUT = 5.0
 
-_NO_FOCUS_Z_EFFECT = "この校正を反映すると、校正を使うジョブは開始時に止まります"
+_NO_FOCUS_Z_EFFECT = "この校正を適用すると、校正を使うジョブは開始時に止まります"
 
 
 def register(catalog: JobCatalog) -> None:
@@ -36,7 +36,7 @@ def register(catalog: JobCatalog) -> None:
 
 
 def _run_camera_calibration(ctx: JobContext) -> JobResult:
-    """チェッカーボードで pixel/mm をキャリブレーションし、結果を反映するか尋ねる."""
+    """チェッカーボードで pixel/mm をキャリブレーションし JSON を保存候補にする."""
     square_size = float(ctx.params["square_size"])
     crop_size = ctx.machine.camera.crop.size
     calibrator = CheckerboardCalibrator(square_size, crop_size)
@@ -60,7 +60,7 @@ def _run_camera_calibration(ctx: JobContext) -> JobResult:
     ctx.log(f"1マスの距離の標準偏差: {result.std_distance_px:.2f} px")
 
     # Z 位置は best-effort（Klipper 不通でも pixel/mm は記録として残す）。
-    # ただし焦点 Z の無い校正を反映すると、校正を使うジョブは開始時に止まる
+    # ただし焦点 Z の無い校正を適用すると、校正を使うジョブは開始時に止まる
     z: float | None = None
     try:
         z = XYZStage(ctx.klipper(Z_QUERY_TIMEOUT)).get_position().z
@@ -79,29 +79,21 @@ def _run_camera_calibration(ctx: JobContext) -> JobResult:
     vis.save(ctx.artifacts_dir / png_name)
     result.save(ctx.artifacts_dir / filename)
     json_bytes = (ctx.artifacts_dir / filename).read_bytes()
-    summary = (
-        f"pixel/mm: {result.pixel_per_mm:.2f}"
-        f" / σ: {result.std_distance_px:.2f} px"
-        f" / Z: {z if z is not None else f'未取得（{_NO_FOCUS_Z_EFFECT}）'}"
-    )
-    description = (
-        f"pixel/mm {result.pixel_per_mm:.2f}（σ {result.std_distance_px:.2f} px、"
-        f"Z {z if z is not None else '未取得'}）で校正しました。"
-        f"現在の校正ファイルは {ctx.machine.camera.calibration_file.name}"
-    )
-    if z is None:
-        description += f"。{_NO_FOCUS_Z_EFFECT}"
-    applied = ctx.confirm_apply(
-        description,
-        {"camera.calibration_file": filename},
-        files={filename: json_bytes},
-    )
     ctx.progress("完了", 100.0)
 
     return JobResult(
-        summary=f"{summary} / {applied_note(applied)}",
+        summary=(
+            f"pixel/mm: {result.pixel_per_mm:.2f}"
+            f" / σ: {result.std_distance_px:.2f} px"
+            f" / Z: {z if z is not None else f'未取得（{_NO_FOCUS_Z_EFFECT}）'}"
+        ),
         artifacts=(
             ctx.artifact("コーナー検出", png_name, "image"),
             ctx.artifact("キャリブレーション JSON", filename, "file"),
+        ),
+        apply=ApplyPayload(
+            label=f"{filename} を保存し [camera].calibration_file に設定",
+            values={"camera.calibration_file": filename},
+            files=(ApplyFile(filename, json_bytes),),
         ),
     )

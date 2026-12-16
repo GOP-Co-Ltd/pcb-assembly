@@ -361,7 +361,7 @@ class LoadCellConfig:
     sample_rate: int = attrs.field(
         default=80, validator=as_validator(_validate_sample_rate)
     )
-    # 設定ページには感度だけを出す（校正のジョブ load_cell_calibrate の反映が書くため。ほかの [pnp.motion] は出さない）
+    # 設定ページには感度だけを出す（校正のジョブ load_cell_calibrate の Apply が書くため。ほかの [pnp.motion] は出さない）
     counts_per_gram: float = attrs.field(
         validator=_positive,
         metadata=setting(
