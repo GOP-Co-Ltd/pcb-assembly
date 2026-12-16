@@ -64,7 +64,9 @@ SCENARIOS = (
     # 開始時に全軸ホーミング済みか（前回のテストの終了時の駐機で脱力していれば未ホーミング）
     Scenario("nozzle_clean_test", "homed"),
     Scenario("nozzle_clean_test", "unhomed"),
-    Scenario("dispense_calibration", "all"),
+    Scenario("dispense_calibration", "apply_and_remeasure"),
+    Scenario("dispense_calibration", "keep"),
+    Scenario("prime_delay_calibration", "select"),
     Scenario("paste_volume_calibration", "small_grid"),
     Scenario("machine_check", "all_ok"),
     Scenario("machine_check", "camera_mismatch", succeeds=False),

@@ -49,6 +49,11 @@ _non_negative = as_validator(validate_non_negative_number)
 _above_one = as_validator(validate_greater_than_one)
 
 
+def _finite(_: object, attribute: attrs.Attribute, value: float) -> None:
+    if not is_finite_number(value):
+        raise ValueError(f"{attribute.name}は有限値である必要があります: {value!r}")
+
+
 def _at_least_one(_: object, attribute: attrs.Attribute, value: float) -> None:
     if not is_finite_number(value) or value < 1.0:
         raise ValueError(
@@ -74,6 +79,8 @@ class DispenserConfig:
         retract_amount: リトラクション量 [μL]
         retract_rate: リトラクション速度 [μL/sec]
         retract_accel_factor: リトラクション加速度係数（> 1.0）
+        dispense_offset_ul: 1 回の吐出ごとに指令量に関係なく乗る実塗布量 [μL]（負なら目減り）。
+            吐出量の校正（大小 2 種の点の計量）で求める。押し出す量から差し引く
     """
 
     rotations_per_ul: float = attrs.field(
@@ -102,6 +109,11 @@ class DispenserConfig:
     retract_accel_factor: float = attrs.field(
         validator=_above_one,
         metadata=setting(label="リトラクション加速度係数", group=_RETRACT, order=32),
+    )
+    dispense_offset_ul: float = attrs.field(
+        default=0.0,
+        validator=_finite,
+        metadata=setting(label="1回の吐出のずれ", unit="uL", group=_BASICS, order=15),
     )
 
 

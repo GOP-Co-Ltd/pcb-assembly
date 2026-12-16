@@ -522,7 +522,7 @@ class TestPastingJobPages:
     def test_loading_page_wires_the_mass_calibration_table(self, client: TestClient):
         """質量キャリブ表はローディング画面に残す（`data-job-names` で対象ジョブを宣言）.
 
-        既存値を線引きで補正する dispense_calibration とは用途が別（初期値をゼロから
+        既存値を点の計量で補正する dispense_calibration とは用途が別（初期値をゼロから
         決めるブートストラップ用）なので併存させる。表の操作は e2e が持つ。
         """
         text = client.get("/loading").text
@@ -530,30 +530,15 @@ class TestPastingJobPages:
         assert 'id="loading-mass-calibration"' in text
         assert 'data-job-names="loading"' in text
 
-    def test_dispense_calibration_renders_the_calibration_menu(
-        self, client: TestClient
-    ):
-        """①②③/全実行/終了メニューと、フォームのセクション分けが出る."""
+    def test_dispense_calibration_renders_the_dot_groups(self, client: TestClient):
+        """大小の点のまとまりが出て、旧メニューは出ない."""
         text = client.get("/dispense_calibration").text
 
         assert "job-param-group" in text
-        for legend in (
-            "銅板（キャリブ後固定）",
-            "線の共通設定（実行中変更可）",
-            "② max_dispense_rate",
-            "③ max_fill_speed",
-        ):
-            assert legend in text
-        assert "calibration-menu" in text
-        for bid in (
-            "calib-rotations-per-ul",
-            "calib-max-dispense-rate",
-            "calib-max-fill-speed",
-            "calib-all",
-            "calib-finish",
-        ):
-            assert f'id="{bid}"' in text
-        assert "calibration_menu.js" in text
+        for legend in ("銅板と計量", "大きい点", "小さい点"):
+            assert f"<legend>{legend}</legend>" in text
+        assert "dispense_runtime_params.js" in text
+        assert "calibration-menu" not in text
 
     def test_advanced_param_group_is_collapsed_by_default(self, client: TestClient):
         """ParamSpec.group が advanced のまとまり（円検出のハイパラ）は既定で畳んで描く."""
@@ -622,8 +607,8 @@ class TestSavedJobParamDefaults:
             pytest.param(
                 "/dispense_calibration",
                 "dispense_calibration",
-                {"board_width": 30.0, "line_count": 8, "speed_max": 12.0},
-                ('value="30.0"', 'value="8"', 'value="12.0"'),
+                {"board_width": 30.0, "large_dot_count": 8, "small_amount": 0.03},
+                ('value="30.0"', 'value="8"', 'value="0.03"'),
                 id="dispense_calibration",
             ),
             pytest.param(

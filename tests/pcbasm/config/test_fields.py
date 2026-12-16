@@ -61,6 +61,7 @@ class TestSettingFields:
             "solder.nozzle.outer_diameter",
             "solder.paste_density",
             "solder.defaults.ul_per_mm2",
+            "solder.dispenser.dispense_offset_ul",
         ]
 
     def test_kind_follows_the_field_type(self):

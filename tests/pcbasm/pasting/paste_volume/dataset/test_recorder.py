@@ -15,7 +15,6 @@ import pytest
 
 from pcbasm.config.solder import SolderConfig
 from pcbasm.pasting.applicator import DispenseExecution, PasteApplicationResult
-from pcbasm.pasting.dot_capture import PRIME_EXTRA_DELAY
 from pcbasm.pasting.params import PasteParams
 from pcbasm.pasting.paste_volume.dataset.metadata import (
     DatasetView,
@@ -116,7 +115,7 @@ def _run_info() -> DatasetRunInfo:
         params=attrs.evolve(
             _solder().defaults,
             paste_height=PASTE_HEIGHT_MM,
-            prime_extra_delay=PRIME_EXTRA_DELAY,
+            prime_extra_delay=0.0,
         ),
         height_plane_z_mm=HEIGHT_PLANE_Z_MM,
         view_count=0,
@@ -331,7 +330,7 @@ class TestPasteDatasetRecorder:
         assert metadata.loading == LOADING
         assert metadata.label.kind == "rotation_allocated"
         # solder 設定の 0.8 ではなく、実際に塗った値を記録する
-        assert config.prime_extra_delay_s == PRIME_EXTRA_DELAY
+        assert config.prime_extra_delay_s == 0.0
 
     def test_record_post_reports_crop_rect_mismatch(
         self, tmp_path: Path, plan: DotGridPlan

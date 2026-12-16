@@ -19,8 +19,8 @@ from pcbasm.config import load_machine
 from pcbasm.geometry import HeightPlane, Identity, Point2d, Point3d, Shift
 from pcbasm.hal import XYZStage
 from pcbasm.hal.fake import FAKE_PRINTER_CONFIG, FakeKlipper
-from pcbasm.pasting.dispense_calibration.mass import RotationsPerUlRound
 from pcbasm.pasting.dispense_calibration.procedure import FlowCalibrationProcedure
+from pcbasm.pasting.fill_path import paste_height_mm
 from pcbasm.pasting.plate import CopperPlate
 from pcbasm.pasting.session import PasteSession
 from tests.support.paths import MINIMAL_MACHINE_TOML
@@ -73,13 +73,6 @@ def _dispense_moves(klipper: FakeKlipper) -> list[re.Match[str]]:
     return moves
 
 
-def _move_param(move: re.Match[str], name: str) -> float:
-    """吐出 MOVE 行の ``<name>=<値>`` を float で取り出す."""
-    match = re.search(rf"{name}=(\S+)", move.group(2))
-    assert match is not None, f"{name} が MOVE 行にありません: {move.group(0)}"
-    return float(match.group(1))
-
-
 def _dispense_distances_mm(klipper: FakeKlipper) -> list[float]:
     """塗布吐出の距離 [mm] を呼び出し順に返す."""
     return [float(move.group(1)) for move in _dispense_moves(klipper)]
@@ -92,14 +85,9 @@ def _dispense_amounts_ul(klipper: FakeKlipper, rotations_per_ul: float) -> list[
     ]
 
 
-def _dispense_accels_ul_s2(
-    klipper: FakeKlipper, rotations_per_ul: float
-) -> list[float]:
-    """塗布吐出の ACCEL [mm/sec²] を μL/sec² に戻して呼び出し順に返す."""
-    return [
-        _move_param(move, "ACCEL") / ROTATION_DISTANCE / rotations_per_ul
-        for move in _dispense_moves(klipper)
-    ]
+def _lowest_z(klipper: FakeKlipper) -> float:
+    """送信された G1 の Z の最小（平らな銅板では塗布高さに当たる）."""
+    return min(m["z"] for m in klipper.g1_moves() if "z" in m)
 
 
 @pytest.fixture
@@ -155,16 +143,6 @@ class TestDrawLines:
             klipper, procedure.rotations_per_ul
         ) == pytest.approx([RETRACT_AMOUNT + 0.5] * len(LINES))
 
-    def test_retract_false_skips_the_leading_retract(self, procedure, klipper):
-        with procedure:
-            klipper.clear_sent()
-            procedure.draw_lines(LINES[:1], amount_ul=0.5, retract=False)
-            assert len(klipper.sent) == 1
-
-        assert _dispense_amounts_ul(
-            klipper, procedure.rotations_per_ul
-        ) == pytest.approx([RETRACT_AMOUNT + 0.5])
-
     def test_transform_is_applied_to_every_line(self, procedure, klipper):
         with procedure:
             klipper.clear_sent()
@@ -188,23 +166,11 @@ class TestDrawLines:
             [RETRACT_AMOUNT + 0.5, RETRACT_AMOUNT + 1.0, RETRACT_AMOUNT + 1.5]
         )
 
-    def test_per_line_fill_speed_changes_effective_speed(self, procedure):
-        with procedure:
-            executions = procedure.draw_lines(
-                LINES, amount_ul=0.5, fill_speed=(1.0, 4.0, 8.0), rate_cap=float("inf")
-            )
-
-        speeds = [
-            e.fill_speed.resolve(100.0) for e in executions if e.fill_speed is not None
-        ]
-        assert speeds == pytest.approx([1.0, 4.0, 8.0])
-
     @pytest.mark.parametrize(
         "kwargs",
         [
             dict(amount_ul=(0.5, 1.0)),
-            dict(amount_ul=0.5, fill_speed=(1.0,)),
-            dict(amount_ul=0.5, rate_cap=(1.0, 2.0, 3.0, 4.0)),
+            dict(amount_ul=0.5, prime_extra_delay=(0.1,)),
         ],
     )
     def test_sequence_length_mismatch_raises(self, procedure, klipper, kwargs):
@@ -251,33 +217,112 @@ class TestRemovalZ:
 
 
 class TestAdopt:
-    """① の採用で rotations_per_ul だけを差し替え、ディスペンサーは有効のまま保つ."""
+    """採用で rotations_per_ul と dispense_offset_ul を差し替える.
 
-    def test_adopt_switches_rotations_per_ul_without_cycling_the_dispenser(
+    ディスペンサーは有効のまま保つ。
+    """
+
+    def test_initial_offset_mirrors_machine_config(self, procedure):
+        assert (
+            procedure.dispense_offset_ul
+            == MACHINE.require_solder().dispenser.dispense_offset_ul
+        )
+
+    def test_adopt_switches_both_values_without_cycling_the_dispenser(
         self, procedure, klipper
     ):
-        round_ = RotationsPerUlRound(
-            previous=procedure.rotations_per_ul,
-            computed=2.0,
-            rotations_used=5.0,
-        )
         with procedure:
             klipper.clear_sent()
-            procedure.adopt(round_)
+            procedure.adopt(rotations_per_ul=2.0, dispense_offset_ul=0.005)
             switched = klipper.sent_lines
-            klipper.clear_sent()
-            procedure.draw_lines(LINES[:1], amount_ul=0.5)
 
         assert procedure.rotations_per_ul == 2.0
         assert procedure.applicator.rotations_per_ul == 2.0
-        # 採用後の吐出加速度 [μL/sec²] は machine 設定の値そのもの
-        # （applicator は rotations_per_ul だけ差し替わり、加速度は設定由来のまま）
-        assert _dispense_accels_ul_s2(klipper, 2.0) == pytest.approx(
-            [MACHINE.require_solder().dispenser.dispense_accel]
-        )
+        assert procedure.dispense_offset_ul == 0.005
         # AirPump の OFF→ON もステッパーの無効化も挟まない
         assert switched == []
-        # 以降の線引きは新 rotations_per_ul で回転距離が決まる
+
+    def test_dots_after_adopt_push_amount_minus_offset_at_new_rotations_per_ul(
+        self, procedure, klipper
+    ):
+        point = (Point2d(0.0, 0.0),)
+        with procedure:
+            procedure.adopt(rotations_per_ul=2.0, dispense_offset_ul=0.005)
+            klipper.clear_sent()
+            procedure.deposit_dots(point, amount_ul=0.02)
+
         assert _dispense_distances_mm(klipper) == pytest.approx(
-            [(RETRACT_AMOUNT + 0.5) * 2.0 * ROTATION_DISTANCE]
+            [(RETRACT_AMOUNT + 0.02 - 0.005) * 2.0 * ROTATION_DISTANCE]
         )
+
+
+class TestDrawLinesPrimeExtraDelay:
+    """線ごとに prime 後の追加遅延を変える（出始めの遅れの掃引）."""
+
+    def test_per_line_delay_pushes_rate_times_delay(self, procedure):
+        with procedure:
+            executions = procedure.draw_lines(
+                LINES, amount_ul=0.5, prime_extra_delay=(0.0, 0.1, 0.2)
+            )
+
+        extras = [e.prime_extra_volume_ul for e in executions]
+        rates = [e.effective_rate_ul_s for e in executions]
+        assert extras == pytest.approx([r * d for r, d in zip(rates, (0.0, 0.1, 0.2))])
+        assert extras[2] > extras[1] > 0.0
+
+    def test_none_uses_machine_default(self, procedure):
+        default = MACHINE.require_solder().defaults.prime_extra_delay
+        with procedure:
+            (execution,) = procedure.draw_lines(LINES[:1], amount_ul=0.5)
+
+        assert execution.prime_extra_volume_ul == pytest.approx(
+            execution.effective_rate_ul_s * default
+        )
+
+
+class TestDepositDots:
+    """点を順に塗る（各点 prime → 吐出 → retract、先頭の retract は呼び出し側）."""
+
+    POINTS = (Point2d(0.0, 0.0), Point2d(2.0, 0.0), Point2d(4.0, 0.0))
+
+    def test_sends_one_gcode_per_dot(self, procedure, klipper):
+        with procedure:
+            klipper.clear_sent()
+            executions = procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+            assert len(klipper.sent) == len(self.POINTS)
+
+        assert len(executions) == len(self.POINTS)
+        assert all(e.applied_mode == "dot" for e in executions)
+        assert _dispense_amounts_ul(
+            klipper, procedure.rotations_per_ul
+        ) == pytest.approx([RETRACT_AMOUNT + 0.02] * len(self.POINTS))
+
+    def test_transform_is_applied_to_every_dot(self, procedure, klipper):
+        with procedure:
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+
+        visited = {
+            (round(m["x"], 6), round(m["y"], 6)) for m in klipper.g1_moves() if "x" in m
+        }
+        for point in self.POINTS:
+            assert (point.x + 100.0, point.y + 50.0) in visited
+
+    def test_checkpoint_is_called_before_each_dot(self, procedure):
+        seen: list[int] = []
+        with procedure:
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02, checkpoint=seen.append)
+
+        assert seen == [0, 1, 2]
+
+    def test_paste_height_overrides_machine_default(self, procedure, klipper):
+        default = paste_height_mm(procedure.applicator.default_params)
+        with procedure:
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02)
+            default_z = _lowest_z(klipper)
+            klipper.clear_sent()
+            procedure.deposit_dots(self.POINTS, amount_ul=0.02, paste_height=0.05)
+            lowered_z = _lowest_z(klipper)
+
+        assert lowered_z - default_z == pytest.approx(0.05 - default)

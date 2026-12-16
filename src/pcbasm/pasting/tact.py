@@ -49,7 +49,6 @@ from pcbasm.align.board_frame import Corner, marker_position
 from pcbasm.board import Board, Layer
 from pcbasm.config import MachineConfig
 from pcbasm.geometry import Identity, Path, Point2d, Point3d, sort_by_nearest
-from pcbasm.pasting.dot_capture import PRIME_EXTRA_DELAY
 from pcbasm.pasting.fill_path import amount_per_path_ul
 from pcbasm.pasting.fill_sequence import FillSequence
 from pcbasm.pasting.height import plan_probe_points
@@ -283,11 +282,10 @@ def _purge_seconds(plan: PastePlan, limits: MotionLimits, capture: float) -> flo
     # 回る順に (ステージの位置, そこでかかる時間)。塗る点はカメラで撮る点からツールヘッドオフセットだけずれる
     stops: list[tuple[Point2d, float]] = []
     wait = 0.0
+    delay = plan.config.defaults.prime_extra_delay
     purge = plan.initial_purge.resolved
     if purge is not None:
-        dot = _dot_seconds(
-            purge.amount_ul, plan.config.defaults.prime_extra_delay, motion, limits
-        )
+        dot = _dot_seconds(purge.amount_ul, delay, motion, limits)
         stops += [
             (purge.point, capture),
             (purge.point + nozzle, dot),
@@ -295,7 +293,7 @@ def _purge_seconds(plan: PastePlan, limits: MotionLimits, capture: float) -> flo
         ]
     flow = plan.flow_calibration
     if flow is not None:
-        dot = _dot_seconds(flow.amount_ul, PRIME_EXTRA_DELAY, motion, limits)
+        dot = _dot_seconds(flow.amount_ul, delay, motion, limits)
         stops += [(point, capture) for point in flow.points]
         stops += [(point + nozzle, dot) for point in flow.points]
         stops += [(point, capture) for point in flow.points]

@@ -6,8 +6,7 @@ from __future__ import annotations
 def sweep_schedule(minimum: float, maximum: float, divisions: int) -> tuple[float, ...]:
     """``minimum`` から ``maximum`` までを ``divisions`` 点に等間隔分割した昇順列.
 
-    流量キャリブレーションの吐出レート列 [μL/sec] / 塗布速度列 [mm/sec] と、dataset
-    収集の吐出量列 [μL] が共用する。
+    paste_volume/dataset 収集の吐出量列 [μL] が使う。
 
     Args:
         minimum: 最小値（0 より大きい）

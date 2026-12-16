@@ -40,7 +40,7 @@ def live_server(e2e_settings: Env) -> Iterator[LiveServer]:
     )
 
     def run(ctx: JobContext) -> None:
-        ctx.progress("キャリブレーションメニュー")
+        ctx.progress("ローディング")
         while True:
             command = ctx.next_command(timeout=None)
             assert command is not None
@@ -136,13 +136,13 @@ def delayed_operation_ui(
 
 def _start(page, ui: LiveUi, name: str = "dispense_calibration") -> dict:
     response = page.request.post(
-        f"{ui.base_url}/api/jobs/{name}", data={"params": {"line_length": 11.0}}
+        f"{ui.base_url}/api/jobs/{name}", data={"params": {"large_amount": 0.25}}
     )
     assert response.status == 201
     job = response.json()["job"]
     page.wait_for_function(
         "id => window.webui.jobs.currentJob()?.id === id"
-        " && window.webui.jobs.currentJob()?.progress_stage === 'キャリブレーションメニュー'",
+        " && window.webui.jobs.currentJob()?.progress_stage === 'ローディング'",
         arg=job["id"],
     )
     return job
@@ -164,8 +164,8 @@ class TestScopedRuntimeOperations:
         acquire_control(page)
         _start(page, ui)
         transport.pause("params")
-        field = page.get_by_test_id("param-line_length")
-        field.fill("29")
+        field = page.get_by_test_id("param-large_amount")
+        field.fill("0.29")
         assert transport.wait_received()
         replacement = _restart(page, ui)
 
@@ -177,12 +177,12 @@ class TestScopedRuntimeOperations:
         )
         current = page.request.get(f"{ui.base_url}/api/jobs/current").json()["job"]
         assert current["id"] == replacement["id"]
-        assert current["params"]["line_length"] == 11.0
+        assert current["params"]["large_amount"] == 0.25
 
         with page.expect_response("**/api/jobs/current/params") as accepted:
-            field.fill("17")
+            field.fill("0.17")
         assert accepted.value.status == 200
-        assert accepted.value.json()["params"] == {"line_length": 17.0}
+        assert accepted.value.json()["params"] == {"large_amount": 0.17}
 
     def test_delayed_button_command_cannot_reach_the_replacement(
         self, delayed_operation_ui, browser_page
@@ -214,4 +214,3 @@ class TestScopedRuntimeOperations:
         _start(page, live_ui, "other_calibration")
 
         expect(page.get_by_test_id("lc-extrude")).to_be_disabled()
-        expect(page.get_by_test_id("calib-all")).to_be_disabled()

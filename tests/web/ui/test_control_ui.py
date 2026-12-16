@@ -51,7 +51,6 @@ _GATED_TEMPLATES = {
     "partials/machine_control.html",
     "partials/job_console.html",
     "partials/loading_controls.html",
-    "partials/calibration_menu.html",
     "partials/pad_editor.html",
     "pasting/dispense_calibration.html",
     "pasting/paste_volume_calibration.html",

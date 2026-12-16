@@ -27,6 +27,7 @@ from web.api.jobs.pasting import (
     paste_solder,
     paste_volume_calibration,
     paste_volume_refit,
+    prime_delay_calibration,
     toolhead_offset,
 )
 from web.api.jobs.pnp import (
@@ -66,6 +67,7 @@ def default_catalog(
         toolhead_offset.register(catalog)
         nozzle_clean_test.register(catalog)
         dispense_calibration.register(catalog)
+        prime_delay_calibration.register(catalog)
         paste_volume_calibration.register(catalog, stores)
         paste_volume_refit.register(catalog, stores)
         paste_dataset_finalize.register(catalog, stores)

@@ -586,7 +586,7 @@ class TestRunFlowCalibration:
     def test_dispenses_only_the_commanded_amount_despite_prime_extra_delay(
         self, tmp_path: Path
     ):
-        """追加遅延ぶんの押し出しは補正の比の分母に入らないので、出さない."""
+        """追加遅延中の押し出しは指令量の内数なので、遅延があっても指令量だけを出す."""
         ran = self._run(
             tmp_path, self._write_calibration(tmp_path), prime_extra_delay=0.5
         )

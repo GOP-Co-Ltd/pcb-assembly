@@ -1,17 +1,13 @@
-"""dispense_calibration.mass（質量計測 → 係数、掃引の量計算、収束判定）のテスト."""
+"""dispense_calibration.mass（質量計測 → 係数、線の面積換算）のテスト."""
 
 import math
 
 import pytest
 
 from pcbasm.pasting.dispense_calibration.mass import (
-    CONVERGENCE_REL_TOL,
-    DispenseRateCalibration,
     FlowCalibration,
     MassFlowEstimate,
-    RateMeasurement,
-    RotationsPerUlRound,
-    rate_sweep_amount_ul,
+    area_equivalent_amount_ul,
     slot_area,
 )
 
@@ -157,8 +153,8 @@ class TestMassFlowEstimate:
         assert MassFlowEstimate.estimate(**(inputs | overrides)) == expected
 
 
-class TestSweepAmounts:
-    """線 1 本の面積と吐出量の導出."""
+class TestLineAmounts:
+    """線 1 本の面積と面積換算の量."""
 
     def test_slot_area_is_rectangle_plus_circle_cap(self):
         assert slot_area(10.0, 0.4) == pytest.approx(10.0 * 0.4 + math.pi * 0.2**2)
@@ -166,108 +162,7 @@ class TestSweepAmounts:
     def test_slot_area_zero_length_is_full_circle(self):
         assert slot_area(0.0, 0.6) == pytest.approx(math.pi * 0.3**2)
 
-    def test_rate_sweep_amount_scales_linearly_with_rate(self):
-        # rate=0.5, L=10, v=0.8 → 0.5*10/0.8 = 6.25 uL
-        assert rate_sweep_amount_ul(0.5, 10.0, 0.8) == pytest.approx(6.25)
-        assert rate_sweep_amount_ul(1.0, 10.0, 0.8) == pytest.approx(12.5)
-
-
-class TestDispenseRateCalibration:
-    """② 吐出効率の落ち検出."""
-
-    @staticmethod
-    def _calib(efficiencies, **kwargs):
-        # commanded_ul=10 固定で、欲しい efficiency になる measured_ul を与える
-        measurements = [
-            RateMeasurement(
-                rate=float(i + 1), measured_ul=eff * 10.0, commanded_ul=10.0
-            )
-            for i, eff in enumerate(efficiencies)
-        ]
-        return DispenseRateCalibration(measurements=measurements, **kwargs)
-
-    def test_baseline_is_median_of_low_rate_points(self):
-        calib = self._calib([1.0, 0.9, 0.95, 0.5], baseline_count=3)
-        # 低レート 3 点 [1.0, 0.9, 0.95] の中央値 = 0.95
-        assert calib.baseline_efficiency == pytest.approx(0.95)
-
-    def test_detects_drop_returns_rate_before_drop(self):
-        # baseline ~1.0、4 点目(rate=4)で 10% 超落ち → 直前 rate=3 が上限
-        calib = self._calib([1.0, 1.0, 1.0, 0.85], drop_frac=0.10)
-        assert calib.max_dispense_rate == pytest.approx(3.0)
-
-    @pytest.mark.parametrize(
-        "efficiencies",
-        [
-            [1.0, 0.98, 0.96, 0.95],  # 全域で baseline から 10% 以内
-            [1.0, 1.0, 1.0, 1.0],
-            [0.95, 1.0, 0.97, 0.99, 0.96],  # ノイズで上下するが落ちは無い
-        ],
-    )
-    def test_no_drop_returns_none(self, efficiencies):
-        assert self._calib(efficiencies, drop_frac=0.10).max_dispense_rate is None
-
-    def test_drop_at_first_point_returns_none(self):
-        # baseline=median([0.5,1.0])=0.75, threshold=0.675。1 点目(0.5)が既に閾値割れ
-        calib = self._calib([0.5, 1.0], baseline_count=2, drop_frac=0.10)
-        assert calib.max_dispense_rate is None
-
-    def test_noisy_with_real_drop_detected(self):
-        # baseline 中央値 ~0.97、最後で 0.80 に落ちる → 直前 rate=4
-        calib = self._calib([0.95, 1.0, 0.97, 0.99, 0.80], drop_frac=0.10)
-        assert calib.max_dispense_rate == pytest.approx(4.0)
-
-    def test_empty_measurements_yield_none_without_raising(self):
-        calib = DispenseRateCalibration(measurements=())
-
-        assert calib.baseline_efficiency is None
-        assert calib.max_dispense_rate is None
-
-
-class TestRotationsPerUlRound:
-    """① の 1 ラウンド評価と収束判定."""
-
-    def test_round_from_mass_computes_new_rpu(self):
-        # 10 本 × 0.5 uL × rpu 1.0 = 5 rev。10 mg / 3.78 → 2.6455 uL → rpu 1.89。
-        round_ = RotationsPerUlRound.evaluate(
-            mass_mg=10.0,
-            line_count=10,
-            amount_ul=0.5,
-            previous_rotations_per_ul=1.0,
-            density_mg_per_ul=3.78,
+    def test_area_equivalent_amount_is_slot_area_times_density(self):
+        assert area_equivalent_amount_ul(10.0, 0.4, 0.05) == pytest.approx(
+            0.05 * slot_area(10.0, 0.4)
         )
-
-        assert round_.rotations_used == pytest.approx(5.0)
-        assert round_.previous == 1.0
-        assert round_.computed == pytest.approx(1.89)
-        assert round_.relative_change == pytest.approx(0.89)
-
-    @pytest.mark.parametrize(
-        ("previous", "computed", "rel_tol", "expected"),
-        [
-            (2.0, 2.02, 0.05, True),
-            (2.0, 2.5, 0.05, False),
-            # relative_change (0.5/2.0) ちょうどの許容は inclusive (<=)
-            (2.0, 2.5, 0.25, True),
-            # rel_tol 省略時は CONVERGENCE_REL_TOL を使う。
-            # 浮動小数の丸めで境界値が rel_tol を僅かに超えないよう半分の変化量にする。
-            (1.0, 1.0 + CONVERGENCE_REL_TOL / 2, None, True),
-            (1.0, 1.0 + 2 * CONVERGENCE_REL_TOL, None, False),
-        ],
-    )
-    def test_converged_within_tolerance(self, previous, computed, rel_tol, expected):
-        round_ = RotationsPerUlRound(previous, computed, rotations_used=1.0)
-
-        converged = (
-            round_.converged() if rel_tol is None else round_.converged(rel_tol=rel_tol)
-        )
-
-        assert converged is expected
-
-    @pytest.mark.parametrize(
-        ("previous", "computed"),
-        [(0.0, 2.0), (-1.0, 2.0), (2.0, 0.0), (2.0, -1.0)],
-    )
-    def test_non_positive_values_are_rejected(self, previous, computed):
-        with pytest.raises(ValueError):  # noqa: PT011 - attrs の詳細文言は固定しない
-            RotationsPerUlRound(previous, computed, rotations_used=1.0)

@@ -166,7 +166,7 @@ WebUI の校正タブの「塗布量校正の生成」（`paste_volume_calibrati
 - **ローディングは塗布前撮影の後、塗布パスの直前に行う。** 塗布前撮影より先に行うと、数十分の撮影のあいだにプライム状態が失われるためである
 - **撮影パスではディスペンサーを有効にしない。** AirPump を入れたまま数十分ヘッドを動かすと、加圧されたノズルからペーストが垂れて塗布前画像と blank セルが汚れる
 - **ジョブ先頭でリトラクションしない。** 塗布シーケンスはリトラクション量を prime してから同量を retract する自己完結型である。先頭で retract すると、plunger が baseline より引き込まれた状態で全点を塗布することになる
-- **prime 後の追加遅延は 0 に固定する。** 追加遅延中の押し出し量は指令量に依らず一定なので、小さい量の点でラベルに偏りが出る
+- **prime 後の追加遅延は本番と同じ値で塗る。** 追加遅延中の押し出しは指令量の内数なので、点の量は遅延に依らない
 - **`pending.json` を計量より先に書く。** 計量質量は収集で唯一、装置の外から来る値である。最後の入力にだけ依存して 1 時間ぶんの撮影を失わないようにする
 - 3 パスにすると、先頭の点は塗布から塗布後撮影まで数十分空く。照明・カメラの自動利得・熱ドリフト・ペーストのスランプが差分に含まれるので、blank セルと `samples[].order` から事後に検出する
 
@@ -401,7 +401,7 @@ document は移行せず「未対応」として拒否する（v1・v2 からの
 - `paste.lot` は任意で、入力しなければ `null`
 - `loading` はローディングの実績（押出量と回転数の合計）。記録専用で、計量値にも配分にも入らない
 - `config.capture_order` は常に `"phased"`（3 パス）
-- `rotations_per_ul` の単位は rev/µL。`execution.rotations` は `commanded_volume_ul + prime_extra_volume_ul` に `rotations_per_ul` を掛けた正方向の指令回転数で、prime の押し戻しと retract の往復分は含めない
+- `rotations_per_ul` の単位は rev/µL。`execution.rotations` は `commanded_volume_ul` から `[solder.dispenser] dispense_offset_ul` を差し引いた押し出し量に `rotations_per_ul` を掛けた正方向の指令回転数で、prime の押し戻しと retract の往復分は含めない（`prime_extra_volume_ul` は押し出し量の内数）
 
 ## 設計方針
 

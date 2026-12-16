@@ -35,6 +35,7 @@
 | 吐出の基本             | `solder.nozzle.outer_diameter`                                              | ノズル外径                      | mm     | 数値                                                                                     |
 | 吐出の基本             | `solder.paste_density`                                                      | はんだペースト密度              | mg/uL  | 数値                                                                                     |
 | 吐出の基本             | `solder.defaults.ul_per_mm2`                                                | 面積あたりのペースト量          | uL/mm² | 数値                                                                                     |
+| 吐出の基本             | `solder.dispenser.dispense_offset_ul`                                       | 1回の吐出のずれ                 | uL     | 数値                                                                                     |
 | 吐出の速度             | `solder.dispenser.max_dispense_rate`                                        | 吐出レート上限                  | uL/s   | 数値                                                                                     |
 | 吐出の速度             | `solder.dispenser.dispense_accel`                                           | 吐出加速度                      | uL/s²  | 数値                                                                                     |
 | 吐出の速度             | `solder.motion.max_fill_speed`                                              | 最大塗布速度                    | mm/s   | 数値                                                                                     |

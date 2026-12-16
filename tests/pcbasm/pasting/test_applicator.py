@@ -346,7 +346,7 @@ class TestAdoptRotationsPerUl:
     """adopt_rotations_per_ul は applicator を作り直さずに吐出係数を差し替える."""
 
     def test_adopt_rotations_per_ul_changes_the_dispensed_distance(self, klipper):
-        """運転時補正と吐出量キャリブレーション ① が以降の吐出へ新係数を効かせる入口."""
+        """運転時補正と吐出量の校正が以降の吐出へ新係数を効かせる入口."""
         applicator = _applicator(klipper)
 
         applicator.adopt_rotations_per_ul(90.0)
@@ -362,6 +362,34 @@ class TestAdoptRotationsPerUl:
         klipper.clear_sent()
 
         applicator.adopt_rotations_per_ul(90.0)
+
+        assert klipper.sent == ()
+
+
+class TestAdoptDispenseOffset:
+    """adopt_dispense_offset_ul は applicator を作り直さずに 1 回の吐出のずれを差し替える."""
+
+    def test_initial_value_mirrors_config(self, klipper):
+        assert _applicator(klipper).dispense_offset_ul == 0.0
+
+    def test_adopted_offset_reduces_the_pushed_amount(self, klipper):
+        applicator = _applicator(klipper)
+        point = Point2d(1.0, 2.0)
+
+        before = applicator.deposit_at(point, amount_ul=0.1, transform=Identity())
+        applicator.adopt_dispense_offset_ul(0.03)
+        after = applicator.deposit_at(point, amount_ul=0.1, transform=Identity())
+
+        assert applicator.dispense_offset_ul == pytest.approx(0.03)
+        assert after.sequences[0].rotations == pytest.approx(
+            before.sequences[0].rotations * 0.07 / 0.1
+        )
+
+    def test_does_not_cycle_the_dispenser(self, klipper):
+        applicator = _applicator(klipper)
+        klipper.clear_sent()
+
+        applicator.adopt_dispense_offset_ul(0.03)
 
         assert klipper.sent == ()
 
@@ -436,7 +464,7 @@ class TestDrawLine:
         assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 2.0])
 
     def test_fill_speed_override_exceeds_config_default(self, applicator):
-        # ③ 速度スイープの肝: per-line の fill_speed 上書きで既定（2.0）を超える速度を出す。
+        # per-line の fill_speed 上書きで既定（2.0）を超える速度を出す。
         execution = applicator.draw_line(
             Point2d(0.0, 0.0),
             Point2d(10.0, 0.0),
@@ -501,20 +529,18 @@ class TestDepositAt:
         assert execution.rotations == pytest.approx(0.2 * ROTATIONS_PER_UL)
         assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 0.2])
 
-    def test_rotations_include_prime_extra_but_exclude_retraction(self, klipper):
+    def test_prime_extra_is_part_of_the_amount(self, klipper):
         applicator = _applicator(klipper, prime_extra_delay=0.5)
 
         result = applicator.deposit_at(
-            Point2d(4.0, 5.0), amount_ul=0.2, transform=Identity()
+            Point2d(4.0, 5.0), amount_ul=3.0, transform=Identity()
         )
 
         (execution,) = result.sequences
         assert execution.prime_extra_volume_ul == pytest.approx(5.0 * 0.5)
-        assert execution.rotations == pytest.approx(
-            (0.2 + 5.0 * 0.5) * ROTATIONS_PER_UL
-        )
+        assert execution.rotations == pytest.approx(3.0 * ROTATIONS_PER_UL)
         # 実 G-code のプライム押し戻し 10 uL は回転数 metadata には含まれない。
-        assert _dispense_amounts_ul(klipper) == pytest.approx([12.7])
+        assert _dispense_amounts_ul(klipper) == pytest.approx([13.0])
 
 
 class TestApplyResult:
@@ -560,7 +586,7 @@ class TestPerPadParams:
             [RETRACT_AMOUNT + 20 * 0.08]
         )
 
-    def test_prime_extra_delay_adds_extra_amount(self, applicator, klipper):
+    def test_prime_extra_delay_keeps_the_amount(self, applicator, klipper):
         polygon = box(0, 0, 5, 4)
         applicator.apply(
             polygon, params=applicator.default_params, transform=Identity()
@@ -573,7 +599,8 @@ class TestPerPadParams:
         )
         applicator.apply(polygon, params=delayed, transform=Identity())
 
-        assert _dispense_amounts_ul(klipper)[0] > base_amount
+        # 追加遅延中の押し出しは塗布量の内数
+        assert _dispense_amounts_ul(klipper)[0] == pytest.approx(base_amount)
 
     def test_boundary_margin_changes_fill_path(self, applicator, klipper):
         polygon = box(0, 0, 10, 10)

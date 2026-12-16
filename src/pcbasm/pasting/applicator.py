@@ -48,9 +48,9 @@ class DispenseExecution:
         applied_mode: 実際に使った塗布方式
         path_length_mm: 塗布経路長 [mm]
         commanded_volume_ul: 指令した塗布量 [μL]
-        prime_extra_volume_ul: プライム追加遅延で余分に押し出した量 [μL]
+        prime_extra_volume_ul: うちプライム追加遅延の間に始点で押し出した量 [μL]
         effective_rate_ul_s: 実効吐出レート [μL/sec]
-        rotations: 吐出に使った回転数 [rev]（プライム追加分込み）
+        rotations: 吐出に使った回転数 [rev]（``dispense_offset_ul`` を差し引いた押し出し量ぶん）
         fill_speed: 実効塗布移動速度（点塗布など移動が無いときは ``None``）
     """
 
@@ -173,10 +173,15 @@ class PasteApplicator:
         """現在の μL → 回転数の係数 [rev/μL]（:meth:`adopt_rotations_per_ul` 後はその値）."""
         return self._dispenser.rotations_per_ul
 
+    @property
+    def dispense_offset_ul(self) -> float:
+        """現在の 1 回の吐出のずれ [μL]（:meth:`adopt_dispense_offset_ul` 後はその値）."""
+        return self._motion.dispense_offset_ul
+
     def adopt_rotations_per_ul(self, rotations_per_ul: float) -> None:
         """運転中に μL → 回転数の換算係数を差し替える.
 
-        運転時補正と吐出量キャリブレーション ① が、求めた係数を以降の吐出へ適用する唯一の入口。
+        運転時補正と吐出量の校正が、求めた係数を以降の吐出へ適用する唯一の入口。
         ``with`` を抜けずに差し替えるので AirPump の OFF→ON が入らない。
         """
         logger.info(
@@ -185,6 +190,18 @@ class PasteApplicator:
             rotations_per_ul,
         )
         self._dispenser.set_rotations_per_ul(rotations_per_ul)
+
+    def adopt_dispense_offset_ul(self, dispense_offset_ul: float) -> None:
+        """運転中に 1 回の吐出のずれを差し替える（吐出量の校正が求めた値を以降の吐出へ適用する）.
+
+        ``with`` を抜けずに差し替えるので AirPump の OFF→ON が入らない。
+        """
+        logger.info(
+            "dispense_offset_ul を差し替え: %.6f → %.6f uL",
+            self._motion.dispense_offset_ul,
+            dispense_offset_ul,
+        )
+        self._motion = attrs.evolve(self._motion, dispense_offset_ul=dispense_offset_ul)
 
     def __enter__(self) -> Self:
         """ディスペンサーを有効化する（AirPump ON + Stepper Enable）."""
@@ -355,11 +372,12 @@ class PasteApplicator:
         transform: Transform,
         fill_speed: float | None = None,
         rate_cap: float | None = None,
+        prime_extra_delay: float | None = None,
     ) -> DispenseExecution:
         """1 本の直線を ``amount_ul`` [μL] で塗布する（キャリブ用プリミティブ）.
 
         ``apply`` のポリゴン経路生成を通さず ``[start, end]`` を直接 1 本の
-        ``FillSequence`` として送信する。塗布高さ・プライム遅延は machine 既定を使う。
+        ``FillSequence`` として送信する。塗布高さは machine 既定を使う。
 
         Args:
             start: 線の始点（``transform`` 適用前の座標）
@@ -370,13 +388,20 @@ class PasteApplicator:
                 速度スイープのように既定値を超える速度を測りたいとき上書きする）
             rate_cap: 吐出レートの頭打ち値 [μL/sec]（``None`` で ``max_dispense_rate``、
                 ``math.inf`` で cap 無効）
+            prime_extra_delay: prime 後の追加遅延 [sec]（``None`` で machine 既定。
+                出始めの遅れの掃引で線ごとに変える）
         """
-        z = paste_height_mm(self._config.defaults)
+        defaults = self._config.defaults
+        z = paste_height_mm(defaults)
         return self._draw_polyline(
             (start.to3d(z), end.to3d(z)),
             applied_mode="line",
             amount_ul=amount_ul,
-            prime_extra_delay=self._config.defaults.prime_extra_delay,
+            prime_extra_delay=(
+                defaults.prime_extra_delay
+                if prime_extra_delay is None
+                else prime_extra_delay
+            ),
             transform=transform,
             fill_speed=fill_speed,
             rate_cap=rate_cap,
@@ -410,14 +435,13 @@ class PasteApplicator:
         self._klipper.send_gcode(
             sequence.to_gcode(self._stage, self._dispenser) + GCode.wait_for_done()
         )
-        prime_extra = sequence.prime_extra_volume_ul
         return DispenseExecution(
             applied_mode=applied_mode,
             path_length_mm=path.length(),
             commanded_volume_ul=amount_ul,
-            prime_extra_volume_ul=prime_extra,
+            prime_extra_volume_ul=sequence.prime_extra_volume_ul,
             effective_rate_ul_s=sequence.effective_rate,
-            rotations=(amount_ul + prime_extra) * self._dispenser.rotations_per_ul,
+            rotations=sequence.pushed_amount_ul * self._dispenser.rotations_per_ul,
             fill_speed=sequence.actual_fill_speed(),
         )
 

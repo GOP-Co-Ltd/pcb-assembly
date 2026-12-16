@@ -240,11 +240,7 @@ class TestJobCatalogApi:
             "stages": ["ローディング"],
         }
 
-        # メニュー段階のプライムでもボタンを有効化する
-        assert jobs["dispense_calibration"]["loading"]["stages"] == [
-            "キャリブレーションメニュー",
-            "ローディング",
-        ]
+        assert jobs["dispense_calibration"]["loading"]["stages"] == ["ローディング"]
 
         # カメラもローディングも使わない生成ジョブ
         assert jobs["generate_rect_pcb"]["provides_preview"] is False

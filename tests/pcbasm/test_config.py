@@ -263,6 +263,7 @@ class TestMachine:
             ("boundary_margin", float("nan")),
             ("ul_per_mm2", 0.0),
             ("prime_extra_delay", -0.1),
+            ("dispense_offset_ul", float("nan")),
             ("paste_height", float("nan")),
             ("diameter", float("inf")),
             ("max_fill_speed", True),
@@ -304,6 +305,12 @@ class TestMachine:
 
     def test_post_dispense_settle_defaults_to_a_tenth_of_a_second(self):
         assert _solder().motion.post_dispense_settle_seconds == pytest.approx(0.1)
+
+    def test_dispense_offset_defaults_to_zero_and_may_be_negative(self):
+        assert _solder().dispenser.dispense_offset_ul == 0.0
+        assert _solder(dispense_offset_ul=-0.01).dispenser.dispense_offset_ul == (
+            pytest.approx(-0.01)
+        )
 
     def test_dispense_motion_joins_the_dispenser_and_the_motion(self):
         """Fill sequence の吐出の動きは [solder.dispenser] と [solder.motion] の値."""

@@ -90,7 +90,7 @@ SOLDER_STEPS: tuple[Step, ...] = (
         "dispense_calibration",
         "吐出量の校正",
         ("toolhead_offset",),
-        "rotations_per_ul、max_dispense_rate、max_fill_speed がある",
+        "[solder.dispenser] に rotations_per_ul がある",
         "ペーストのロットやノズルを替えたとき",
     ),
     Step(
