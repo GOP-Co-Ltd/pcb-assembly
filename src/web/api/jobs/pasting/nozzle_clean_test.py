@@ -53,8 +53,6 @@ def _run_nozzle_clean_test(ctx: JobContext) -> JobResult:
     ctx.progress("クリーニング")
     with build_applicator(klipper, stage, solder) as applicator:
         applicator.prime()
-        clean_nozzle(
-            klipper, stage, applicator, plan, checkpoint=ctx.checkpoint, log=ctx.log
-        )
+        clean_nozzle(klipper, applicator, plan, log=ctx.log)
         applicator.retract()
     return JobResult(summary="クリーニングを 1 回行いました")

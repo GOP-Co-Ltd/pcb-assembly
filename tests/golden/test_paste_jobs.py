@@ -95,9 +95,7 @@ def _forget_nozzle_clean(settings: Env) -> None:
 class TestPasteSolder:
     @pytest.fixture
     def machine_klipper(self) -> CloggedKlipper:
-        klipper = CloggedKlipper()
-        klipper.set_load_cell_surface(-3.0)
-        return klipper
+        return CloggedKlipper()
 
     @pytest.fixture
     def run(

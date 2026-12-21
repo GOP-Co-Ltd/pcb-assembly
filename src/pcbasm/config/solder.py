@@ -164,8 +164,9 @@ class NozzleCapConfig:
 class NozzleCleanConfig:
     """ノズルクリーニング位置と動作（[solder.nozzle.clean]。マシン座標 [mm]）.
 
-    クリーニング時は ``position`` の XY の上空へ移動し、毎回ロードセルで ``contact_force_g`` に
-    達する接触 Z を計測してから、その場で ``purge_ul`` だけ押し出して十字に往復し、
+    位置の記録時にロードセルで ``contact_force_g`` に達する接触 Z を計測して ``position`` に
+    保存する。クリーニング実行時は ``position`` の 5 mm 上空（``TRAVEL_Z`` 以下）で
+    ``purge_ul`` だけ押し出してから、記録した ``position`` へ降下して十字に往復し、
     ノズル先端をシリコンクリーナーへこすりつける。塗布ジョブがこれを行うのは、初回パージを
     撮って塗布を検出できなかったときだけ。
 
@@ -173,9 +174,9 @@ class NozzleCleanConfig:
     設定画面から動作値だけを保存した節は、未教示（``position`` が None）として読む。
 
     Attributes:
-        position: クリーニング位置（記録時の接触位置）。未教示なら None で、塗布ジョブはこすらない
-        contact_force_g: 接触位置を検出する目標荷重 [g]
-        purge_ul: こすり前にその場で押し出す量 [uL]。0 でパージしない
+        position: クリーニング位置（記録した接触位置）。未教示なら None で、塗布ジョブはこすらない
+        contact_force_g: 位置記録時に接触位置を検出する目標荷重 [g]
+        purge_ul: こすり前に 5 mm 上空で押し出す量 [uL]。0 でパージしない
         stroke: 十字往復の片振幅。0 でこすらない
         passes: 十字往復の反復回数。0 でこすらない
         wipe_speed: こすり移動速度 [mm/sec]
