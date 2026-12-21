@@ -452,18 +452,16 @@ class TestInitialPurgePoint:
         doc = _saved_board_settings_doc(webui_settings)
         assert "initial_purge_point" not in doc["settings"]
 
-    def test_point_outside_the_outline_returns_400(self, selected_client: TestClient):
-        response = selected_client.patch(
-            "/api/pasting/board/initial-purge",
-            json={"point": [999.0, 999.0], "expected_pcb": _SELECTED_PCB},
-        )
-
-        assert response.status_code == 400
-        assert "基板外形" in response.json()["detail"]
-
-    @pytest.mark.parametrize("value", [[15.0], [15.0, 4.0, 1.0]])
-    def test_malformed_point_returns_400(
-        self, selected_client: TestClient, value: list[float]
+    @pytest.mark.parametrize(
+        ("value", "detail_substring"),
+        [
+            pytest.param([999.0, 999.0], "基板外形", id="outside-outline"),
+            pytest.param([15.0], "2 要素", id="too-few"),
+            pytest.param([15.0, 4.0, 1.0], "2 要素", id="too-many"),
+        ],
+    )
+    def test_invalid_point_returns_400(
+        self, selected_client: TestClient, value: list[float], detail_substring: str
     ):
         response = selected_client.patch(
             "/api/pasting/board/initial-purge",
@@ -471,6 +469,7 @@ class TestInitialPurgePoint:
         )
 
         assert response.status_code == 400
+        assert detail_substring in response.json()["detail"]
 
 
 class TestFlowCalibrationPoints:
@@ -489,9 +488,10 @@ class TestFlowCalibrationPoints:
         assert flow["enabled"] is False
         assert "未設定" in flow["selection_label"]
 
-    def test_patch_saves_the_points(
+    def test_patch_saves_and_shows_points_without_a_calibration_file(
         self, selected_client: TestClient, webui_settings: Env
     ):
+        """校正ファイルが無くても保存し、図から消えないよう座標と理由を返す."""
         response = selected_client.patch(
             "/api/pasting/board/flow-calibration",
             json={"points": [[15.0, 4.0]], "expected_pcb": _SELECTED_PCB},
@@ -499,8 +499,11 @@ class TestFlowCalibrationPoints:
 
         assert response.status_code == 200, response.text
         flow = response.json()["flow_calibration"]
+        assert flow["enabled"] is False
+        assert flow["planned"] is False
         assert flow["points"] == [pytest.approx([15.0, 4.0])]
         assert "15.00" in flow["selection_label"]
+        assert "校正ファイル未設定" in flow["selection_label"]
 
         doc = _saved_board_settings_doc(webui_settings)
         assert doc["settings"]["flow_calibration_points"] == [
@@ -548,17 +551,28 @@ class TestFlowCalibrationPoints:
         doc = _saved_board_settings_doc(webui_settings)
         assert "flow_calibration_points" not in doc["settings"]
 
-    def test_a_point_outside_the_outline_returns_400(self, selected_client: TestClient):
+    @pytest.mark.parametrize(
+        ("points", "detail_substring"),
+        [
+            pytest.param(
+                [[10.0, 4.0], [999.0, 999.0]], "基板外形", id="outside-outline"
+            ),
+            pytest.param([[10.0]], "2 要素", id="malformed-point"),
+        ],
+    )
+    def test_invalid_points_return_400(
+        self,
+        selected_client: TestClient,
+        points: list[list[float]],
+        detail_substring: str,
+    ):
         response = selected_client.patch(
             "/api/pasting/board/flow-calibration",
-            json={
-                "points": [[10.0, 4.0], [999.0, 999.0]],
-                "expected_pcb": _SELECTED_PCB,
-            },
+            json={"points": points, "expected_pcb": _SELECTED_PCB},
         )
 
         assert response.status_code == 400
-        assert "基板外形" in response.json()["detail"]
+        assert detail_substring in response.json()["detail"]
 
     def test_an_empty_body_reports_the_current_state_without_saving(
         self, selected_client: TestClient, webui_settings: Env
@@ -596,25 +610,6 @@ class TestFlowCalibrationPoints:
             pytest.approx([10.0, 4.0]),
             pytest.approx([13.0, 4.0]),
         ]
-
-    def test_points_are_kept_and_shown_without_a_calibration_file(
-        self, selected_client: TestClient
-    ):
-        """校正ファイルが無くても座標は返す.
-
-        図から消えると位置を直せない。
-        """
-        response = selected_client.patch(
-            "/api/pasting/board/flow-calibration",
-            json={"points": [[10.0, 4.0]], "expected_pcb": _SELECTED_PCB},
-        )
-
-        assert response.status_code == 200, response.text
-        flow = response.json()["flow_calibration"]
-        assert flow["enabled"] is False
-        assert flow["planned"] is False
-        assert flow["points"] == [pytest.approx([10.0, 4.0])]
-        assert "校正ファイル未設定" in flow["selection_label"]
 
     def test_the_crop_size_is_reported_for_the_viewer(
         self, selected_client: TestClient
@@ -952,39 +947,11 @@ class TestPatchNode:
         pad = next(pad for pad in config["pads"] if pad["id"] == "U1.1")
         assert pad["resolved"]["paste_order"] == 2
 
-    def test_fractional_paste_order_is_rejected(self, selected_client: TestClient):
-        response = selected_client.patch(
-            "/api/pasting/board/node",
-            json={
-                "node": "L2:U1",
-                "values": {"paste_order": 1.5},
-                "expected_pcb": _SELECTED_PCB,
-            },
-        )
-
-        assert response.status_code == 400
-
-    def test_l2_values_upsert_reflects_on_children(self, selected_client: TestClient):
-        response = selected_client.patch(
-            "/api/pasting/board/node",
-            json={
-                "node": "L2:U1",
-                "values": {"bead_width_factor": 0.8},
-                "expected_pcb": _SELECTED_PCB,
-            },
-        )
-
-        assert response.status_code == 200, response.text
-        affected = response.json()["affected_pads"]
-        assert {pad["id"] for pad in affected} == _U1_PADS
-        for pad in affected:
-            assert pad["resolved"]["bead_width_factor"] == 0.8
-
     @pytest.mark.parametrize("node", ["L0", "L2:U1"])
     def test_value_upsert_persists_on_reget(
         self, selected_client: TestClient, node: str
     ):
-        selected_client.patch(
+        response = selected_client.patch(
             "/api/pasting/board/node",
             json={
                 "node": node,
@@ -993,7 +960,12 @@ class TestPatchNode:
             },
         )
 
+        assert response.status_code == 200, response.text
         config = _get_config(selected_client)
+        expected = {pad["id"] for pad in config["pads"]} if node == "L0" else _U1_PADS
+        affected = response.json()["affected_pads"]
+        assert {pad["id"] for pad in affected} == expected
+        assert all(pad["resolved"]["prime_extra_delay"] == 0.3 for pad in affected)
         assert config["overrides"][node]["values"]["prime_extra_delay"] == 0.3
         # machine 既定そのものは書き換わらない
         assert config["defaults"]["prime_extra_delay"] == 0.0
@@ -1003,7 +975,6 @@ class TestPatchNode:
             for pad in config["pads"]
             if pad["resolved"]["prime_extra_delay"] == 0.3
         }
-        expected = {pad["id"] for pad in config["pads"]} if node == "L0" else _U1_PADS
         assert reflected == expected
 
     def test_mode_and_height_upsert_persist_on_reget(self, selected_client: TestClient):
@@ -1088,6 +1059,10 @@ class TestPatchNode:
             pytest.param(
                 {"node": "L2:U1", "values": {"paste_height": 0.0}},
                 id="invalid-paste-height",
+            ),
+            pytest.param(
+                {"node": "L2:U1", "values": {"paste_order": 1.5}},
+                id="fractional-paste-order",
             ),
             pytest.param({"node": "L2:NOPE", "enabled": False}, id="unknown-node"),
         ],

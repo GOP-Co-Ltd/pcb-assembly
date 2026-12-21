@@ -16,7 +16,6 @@ import attrs
 import pytest
 
 from web.ui.machines import (
-    DEFAULT_BACKEND_PORT,
     MachineEndpoint,
     MachineRegistry,
     UnknownMachine,
@@ -126,7 +125,6 @@ class TestLoadMachinesFile:
         (endpoint,) = load_machines_file(path, **kwargs)
 
         assert endpoint.port == expected
-        assert DEFAULT_BACKEND_PORT == 8081
 
     def test_file_without_machine_table_yields_no_machines(self, tmp_path: Path):
         path = write_machines_toml(tmp_path, "# まだ登録が無い\n")

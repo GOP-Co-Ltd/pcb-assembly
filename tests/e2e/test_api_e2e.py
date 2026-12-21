@@ -29,7 +29,6 @@ from tests.support.browser import (
     respond_prompt as _respond_prompt,
     select_led_blinker as _select_led_blinker,
     wait_first_prompt as _wait_first_prompt,
-    wait_machine_field as _wait_machine_field,
 )
 from tests.support.polling import wait_until
 from tests.support.web import decode_jpeg, jpeg_payload

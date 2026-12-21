@@ -339,16 +339,18 @@ PAD_REFS = ("R1.1", "R2.1")
 
 def _align_on_scene(
     *,
+    events: list[AlignEvent],
     copper: Transform | None = PLACEMENT,
     fail_klipper: bool = False,
     max_passes: int | None = None,
-) -> tuple[list[AlignEvent], BoardCorrection | ValueError | KlipperError]:
+) -> BoardCorrection:
     """TOP 銅箔を copper で置いた led_blinker を SceneCamera で撮り、2 pad を位置合わせする.
 
     Args:
         copper: 銅箔の置き方（``None`` なら銅箔を描かない）
         fail_klipper: Klipper がすべての送信を Moonraker の 400 で断る
         max_passes: 1 領域の再計測の上限回数の上書き
+        events: イベントの追記先
     """
     board = led_blinker_board()
     klipper = FakeKlipper()
@@ -380,14 +382,12 @@ def _align_on_scene(
         pixel_per_mm=SCENE_PPM,
     )
     pads = [pad for pad in board.pads if pad.ref in PAD_REFS]
-    events: list[AlignEvent] = []
-    try:
-        correction = align_board(
-            session, pads, max_short_side_mm=0.6, on_event=events.append
-        )
-    except (ValueError, KlipperError) as exc:
-        return events, exc
-    return events, correction
+    return align_board(
+        session,
+        pads,
+        max_short_side_mm=0.6,
+        on_event=events.append,
+    )
 
 
 class TestAlignBoard:
@@ -395,9 +395,9 @@ class TestAlignBoard:
 
     def test_reports_each_step_before_and_after(self):
         """照合の前に件数を、1 件ごとに取りかかる前（進捗と中断の確認）と終えた後（照合ログ）を知らせる."""
-        events, correction = _align_on_scene()
+        events: list[AlignEvent] = []
+        correction = _align_on_scene(events=events)
 
-        assert isinstance(correction, BoardCorrection)
         regions = [event for event in events if isinstance(event, RegionMeasured)]
         assert [type(event) for event in events] == [
             RegionsPlanned,
@@ -428,9 +428,9 @@ class TestAlignBoard:
 
         銅箔は board の置き方どおりに描くので、補正はほぼ 0 になる。
         """
-        events, correction = _align_on_scene()
+        events: list[AlignEvent] = []
+        correction = _align_on_scene(events=events)
 
-        assert isinstance(correction, BoardCorrection)
         regions_only = attrs.evolve(correction, refinements=())
         refinements = [
             event.refinement for event in events if isinstance(event, PadMeasured)
@@ -470,10 +470,11 @@ class TestAlignBoard:
         どの領域も成功しないので、最後に補正が作れず ValueError で止まる（元の例外は伝わらない）。
         失敗の原因は警告ログに残る。
         """
+        events: list[AlignEvent] = []
         with caplog.at_level(logging.WARNING, logger="pcbasm.align.board"):
-            events, result = _align_on_scene(**failure)
+            with pytest.raises(ValueError):
+                _align_on_scene(**failure, events=events)
 
-        assert isinstance(result, ValueError)
         regions = [event for event in events if isinstance(event, RegionMeasured)]
         assert len(regions) >= 2
         assert [event.region.index for event in regions] == list(range(len(regions)))
@@ -488,9 +489,10 @@ class TestAlignBoard:
         self, caplog: pytest.LogCaptureFixture
     ):
         """Moonraker の 400 は領域の失敗にせず、残りの領域へ進まずに KlipperError で止まる."""
+        events: list[AlignEvent] = []
         with caplog.at_level(logging.WARNING, logger="pcbasm.align.board"):
-            events, result = _align_on_scene(fail_klipper=True)
+            with pytest.raises(KlipperError):
+                _align_on_scene(fail_klipper=True, events=events)
 
-        assert isinstance(result, KlipperError)
         assert [type(event) for event in events] == [RegionsPlanned, AlignStep]
         assert caplog.records == []

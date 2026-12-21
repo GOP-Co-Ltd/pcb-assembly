@@ -7,7 +7,6 @@ from typing import get_args
 import pytest
 
 from pcbasm.config.audio import AudioConfig
-from pcbasm.hal import audio as audio_module
 from pcbasm.hal.audio import (
     AlsaAudioPlayer,
     AudioDevice,
@@ -16,6 +15,7 @@ from pcbasm.hal.audio import (
     parse_aplay_devices,
     selectable_devices,
 )
+from pcbasm.paths import PROJECT_ROOT
 
 # 実機（Raspberry Pi 5 + HifiBerry DAC）で採取した `aplay -L` の出力
 APLAY_OUTPUT = """\
@@ -144,10 +144,10 @@ class TestSoundAssets:
     """`Sound` の全種が同梱の 16-bit PCM WAV に対応する（差し替え前提の契約）."""
 
     def test_every_sound_has_a_16bit_pcm_wav(self):
-        paths = audio_module._SOUND_PATHS  # pyright: ignore[reportPrivateUsage]
+        sounds_dir = PROJECT_ROOT / "src" / "pcbasm" / "hal" / "sounds"
 
-        assert set(paths) == set(get_args(Sound))
-        for sound, path in paths.items():
+        for sound in get_args(Sound):
+            path = sounds_dir / f"{sound}.wav"
             assert path.is_file(), sound
             with wave.open(str(path), "rb") as source:
                 assert source.getsampwidth() == 2, sound
@@ -168,16 +168,11 @@ class TestAlsaAudioPlayer:
         with pytest.raises(AudioPlaybackError, match="終了済み"):
             future.result(timeout=1.0)
 
-    def test_rejects_sound_file_that_is_not_16bit_pcm(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ):
+    def test_rejects_sound_file_that_is_not_16bit_pcm(self, tmp_path: Path):
         """差し替えた音声ファイルが 16-bit PCM でなければ aplay に届く前に失敗する."""
-        monkeypatch.setitem(
-            audio_module._SOUND_PATHS,  # pyright: ignore[reportPrivateUsage]
-            "success",
-            write_8bit_wav(tmp_path / "success.wav"),
+        player = AlsaAudioPlayer(
+            sound_paths={"success": write_8bit_wav(tmp_path / "success.wav")}
         )
-        player = AlsaAudioPlayer()
 
         try:
             with pytest.raises(AudioPlaybackError, match="16-bit PCM"):

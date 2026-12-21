@@ -103,83 +103,58 @@ class TestValidateParams:
             "title": "x",
         }
 
-    def test_optional_value_is_coerced_when_supplied(
-        self, catalog: JobCatalog, definition: JobDefinition
+    @pytest.mark.parametrize(
+        ("patch", "key", "expected_value", "expected_type"),
+        [
+            pytest.param({"position_x": 12}, "position_x", 12.0, float, id="optional"),
+            pytest.param({"ratio": 2}, "ratio", 2.0, float, id="int-to-float"),
+            pytest.param({"count": 4.0}, "count", 4, int, id="integral-float-to-int"),
+            pytest.param({"mode": "slow"}, "mode", "slow", str, id="choice"),
+        ],
+    )
+    def test_valid_param_is_coerced_and_accepted(
+        self,
+        catalog: JobCatalog,
+        definition: JobDefinition,
+        patch: dict[str, object],
+        key: str,
+        expected_value: object,
+        expected_type: type[object],
     ):
-        values = catalog.validate_params(definition, {"title": "x", "position_x": 12})
+        values = catalog.validate_params(definition, {"title": "x", **patch})
 
-        assert values["position_x"] == 12.0
-        assert isinstance(values["position_x"], float)
+        assert values[key] == expected_value
+        assert type(values[key]) is expected_type
 
-    def test_int_is_coerced_to_float_for_float_param(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        values = catalog.validate_params(definition, {"title": "x", "ratio": 2})
-
-        assert values["ratio"] == 2.0
-        assert isinstance(values["ratio"], float)
-
-    def test_integral_float_is_coerced_to_int_for_int_param(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        values = catalog.validate_params(definition, {"title": "x", "count": 4.0})
-
-        assert values["count"] == 4
-        assert isinstance(values["count"], int)
-
-    def test_fractional_float_for_int_param_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        with pytest.raises(ValueError):
-            catalog.validate_params(definition, {"title": "x", "count": 4.5})
-
-    def test_choice_value_within_choices_is_accepted(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        values = catalog.validate_params(definition, {"title": "x", "mode": "slow"})
-
-        assert values["mode"] == "slow"
-
-    def test_choice_value_outside_choices_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        with pytest.raises(ValueError):
-            catalog.validate_params(definition, {"title": "x", "mode": "middle"})
-
-    def test_bool_value_for_numeric_param_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        # bool は value_type="bool" のみ受理（int のサブクラスでも float 化しない）
-        with pytest.raises(ValueError):
-            catalog.validate_params(definition, {"title": "x", "ratio": True})
-
-    def test_numeric_value_for_bool_param_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        with pytest.raises(ValueError):
-            catalog.validate_params(definition, {"title": "x", "flag": 1})
-
-    def test_unknown_key_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
+    @pytest.mark.parametrize(
+        ("params", "expected_substring"),
+        [
+            pytest.param(
+                {"title": "x", "count": 4.5}, None, id="fractional-float-for-int"
+            ),
+            pytest.param(
+                {"title": "x", "mode": "middle"}, None, id="choice-outside-choices"
+            ),
+            # bool は value_type="bool" のみ受理（int のサブクラスでも float 化しない）
+            pytest.param({"title": "x", "ratio": True}, None, id="bool-for-numeric"),
+            pytest.param({"title": "x", "flag": 1}, None, id="numeric-for-bool"),
+            pytest.param({"title": "x", "nope": 1.0}, "nope", id="unknown-key"),
+            pytest.param({}, "title", id="missing-required-key"),
+            pytest.param({"title": "x", "count": "many"}, None, id="wrong-type"),
+        ],
+    )
+    def test_invalid_params_raise_value_error(
+        self,
+        catalog: JobCatalog,
+        definition: JobDefinition,
+        params: dict[str, object],
+        expected_substring: str | None,
     ):
         with pytest.raises(ValueError) as exc:
-            catalog.validate_params(definition, {"title": "x", "nope": 1.0})
+            catalog.validate_params(definition, params)
 
-        assert "nope" in str(exc.value)
-
-    def test_missing_required_key_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        with pytest.raises(ValueError) as exc:
-            catalog.validate_params(definition, {})
-
-        assert "title" in str(exc.value)
-
-    def test_wrong_type_raises_value_error(
-        self, catalog: JobCatalog, definition: JobDefinition
-    ):
-        with pytest.raises(ValueError):
-            catalog.validate_params(definition, {"title": "x", "count": "many"})
+        if expected_substring is not None:
+            assert expected_substring in str(exc.value)
 
 
 _RUNTIME_PARAMS = (
@@ -362,24 +337,30 @@ class TestFilterPersistedDefaults:
         persisted_params=("amount", "count"),
     )
 
-    def test_drops_params_the_job_no_longer_has(self):
-        """パラメータを消したジョブでも、古い既定値がフォームへ戻らない."""
-        saved = {"amount": 0.2, "tolerance": 0.05}
-
+    @pytest.mark.parametrize(
+        ("saved", "expected"),
+        [
+            pytest.param(
+                {"amount": 0.2, "tolerance": 0.05},
+                {"amount": 0.2},
+                id="unknown-param",
+            ),
+            pytest.param(
+                {"amount": 0.2, "note": "前回のメモ"},
+                {"amount": 0.2},
+                id="non-persisted-param",
+            ),
+            pytest.param(
+                {"amount": "多め", "count": 4.0},
+                {"count": 4},
+                id="wrong-type-and-valid",
+            ),
+        ],
+    )
+    def test_drops_removed_unpersisted_or_mismatched_values(
+        self, saved: dict[str, object], expected: dict[str, object]
+    ):
+        """パラメータを消したジョブや型不一致でも、古い既定値がフォームへ戻らない."""
         kept = JobCatalog().filter_persisted_defaults(self._DEFINITION, saved)
 
-        assert kept == {"amount": 0.2}
-
-    def test_drops_params_that_are_no_longer_persisted(self):
-        saved = {"amount": 0.2, "note": "前回のメモ"}
-
-        kept = JobCatalog().filter_persisted_defaults(self._DEFINITION, saved)
-
-        assert kept == {"amount": 0.2}
-
-    def test_drops_values_of_the_wrong_type_and_keeps_the_rest(self):
-        saved = {"amount": "多め", "count": 4.0}
-
-        kept = JobCatalog().filter_persisted_defaults(self._DEFINITION, saved)
-
-        assert kept == {"count": 4}
+        assert kept == expected

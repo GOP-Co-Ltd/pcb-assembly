@@ -30,7 +30,6 @@ Klipper ステータス・可動域・緊急停止・ファームウェア再起
 """
 
 import json
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -39,6 +38,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from pcbasm.hal.fake import FAKE_PRINTER_CONFIG, FakeAudioPlayer, FakeKlipper
+from tests.support.polling import wait_until
 from tests.support.selfupdate import UpdateSandbox, make_update_sandbox
 from tests.support.web import devices_with_audio, register_gated
 from web.api.app import create_app
@@ -276,13 +276,11 @@ class TestEmergencyStop:
 
         assert client.post("/api/emergency-stop").status_code == 502
 
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            job = client.get("/api/jobs/current").json()["job"]
-            if job is not None and job["status"] == "aborted":
-                return
-            time.sleep(0.02)
-        pytest.fail("E-STOP 後にジョブが aborted になりませんでした")
+        wait_until(
+            lambda: (job := client.get("/api/jobs/current").json()["job"]) is not None
+            and job["status"] == "aborted",
+            what="E-STOP 後のジョブ aborted 遷移",
+        )
 
 
 @pytest.mark.usefixtures("unreachable_klipper")
@@ -313,13 +311,11 @@ class TestFirmwareRestart:
 
         assert client.post("/api/machine/firmware-restart").status_code == 502
 
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            job = client.get("/api/jobs/current").json()["job"]
-            if job is not None and job["status"] == "aborted":
-                return
-            time.sleep(0.02)
-        pytest.fail("firmware restart 後にジョブが aborted になりませんでした")
+        wait_until(
+            lambda: (job := client.get("/api/jobs/current").json()["job"]) is not None
+            and job["status"] == "aborted",
+            what="firmware restart 後のジョブ aborted 遷移",
+        )
 
 
 class TestStageLimits:

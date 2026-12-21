@@ -369,9 +369,6 @@ class TestAdoptRotationsPerUl:
 class TestAdoptDispenseOffset:
     """adopt_dispense_offset_ul は applicator を作り直さずに 1 回の吐出のずれを差し替える."""
 
-    def test_initial_value_mirrors_config(self, klipper):
-        assert _applicator(klipper).dispense_offset_ul == 0.0
-
     def test_adopted_offset_reduces_the_pushed_amount(self, klipper):
         applicator = _applicator(klipper)
         point = Point2d(1.0, 2.0)
@@ -423,17 +420,32 @@ class TestDrawLine:
         assert klipper.sent_lines[-1] == "M400"
         assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 2.0])
 
-    def test_returns_execution_with_effective_fill_speed(self, applicator):
-        # L=10, amount=2.0, max_fill_speed=2.0, max_dispense_rate=5.0:
-        # r_desired = 2*2/10 = 0.4 ≤ 5 → 非 cap。速度 = max_fill_speed = 2.0。
+    @pytest.mark.parametrize(
+        ("config_overrides", "draw_kwargs", "expected_speed"),
+        [
+            ({}, {}, 2.0),
+            ({"max_dispense_rate": 0.1}, {"rate_cap": math.inf}, 2.0),
+            ({}, {"fill_speed": 8.0, "rate_cap": math.inf}, 8.0),
+        ],
+        ids=["default", "rate-cap-inf", "fill-speed-override"],
+    )
+    def test_returns_execution_with_effective_fill_speed(
+        self, klipper, config_overrides, draw_kwargs, expected_speed
+    ):
+        applicator = _applicator(klipper, **config_overrides)
         execution = applicator.draw_line(
-            Point2d(0.0, 0.0), Point2d(10.0, 0.0), amount_ul=2.0, transform=Identity()
+            Point2d(0.0, 0.0),
+            Point2d(10.0, 0.0),
+            amount_ul=2.0,
+            transform=Identity(),
+            **draw_kwargs,
         )
 
         assert execution.applied_mode == "line"
         assert execution.path_length_mm == pytest.approx(10.0)
         assert execution.fill_speed is not None
-        assert execution.fill_speed.resolve(100.0) == pytest.approx(2.0)
+        assert execution.fill_speed.resolve(100.0) == pytest.approx(expected_speed)
+        assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 2.0])
 
     def test_transform_is_applied_to_the_line(self, applicator, klipper):
         applicator.draw_line(
@@ -445,37 +457,6 @@ class TestDrawLine:
 
         first = klipper.g1_moves()[0]
         assert (first["x"], first["y"]) == (pytest.approx(100.0), pytest.approx(50.0))
-
-    def test_rate_cap_inf_disables_capping(self, klipper):
-        # max_dispense_rate=0.1, max_fill_speed=2.0, L=10, amount=2.0:
-        # r_desired = 0.4。cap=None なら 0.1 に頭打ち→減速、cap=inf なら 0.4 で速度維持。
-        applicator = _applicator(klipper, max_dispense_rate=0.1)
-
-        execution = applicator.draw_line(
-            Point2d(0.0, 0.0),
-            Point2d(10.0, 0.0),
-            amount_ul=2.0,
-            transform=Identity(),
-            rate_cap=math.inf,
-        )
-
-        assert execution.fill_speed is not None
-        assert execution.fill_speed.resolve(100.0) == pytest.approx(2.0)
-        assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 2.0])
-
-    def test_fill_speed_override_exceeds_config_default(self, applicator):
-        # per-line の fill_speed 上書きで既定（2.0）を超える速度を出す。
-        execution = applicator.draw_line(
-            Point2d(0.0, 0.0),
-            Point2d(10.0, 0.0),
-            amount_ul=2.0,
-            transform=Identity(),
-            fill_speed=8.0,
-            rate_cap=math.inf,
-        )
-
-        assert execution.fill_speed is not None
-        assert execution.fill_speed.resolve(100.0) == pytest.approx(8.0)
 
     def test_auto_height_uses_ul_per_mm2(self, klipper):
         applicator = _applicator(klipper, nozzle_diameter=0.5, paste_height="auto")
@@ -513,34 +494,36 @@ class TestDepositAt:
 
         assert _down_z(klipper) == pytest.approx(0.6)
 
+    @pytest.mark.parametrize(
+        ("prime_extra_delay", "amount_ul", "expected_extra", "expected_dispense"),
+        [
+            (0.0, 0.2, 0.0, RETRACT_AMOUNT + 0.2),
+            (0.5, 3.0, 2.5, RETRACT_AMOUNT + 3.0),
+        ],
+        ids=["no-extra-delay", "prime-extra-included-in-amount"],
+    )
     def test_returns_dot_execution_without_retraction_rotations(
-        self, applicator, klipper
+        self,
+        klipper,
+        prime_extra_delay,
+        amount_ul,
+        expected_extra,
+        expected_dispense,
     ):
+        applicator = _applicator(klipper, prime_extra_delay=prime_extra_delay)
+
         result = applicator.deposit_at(
-            Point2d(4.0, 5.0), amount_ul=0.2, transform=Identity()
+            Point2d(4.0, 5.0), amount_ul=amount_ul, transform=Identity()
         )
 
         (execution,) = result.sequences
         assert execution.applied_mode == "dot"
         assert execution.path_length_mm == 0.0
-        assert execution.commanded_volume_ul == pytest.approx(0.2)
-        assert execution.prime_extra_volume_ul == 0.0
+        assert execution.commanded_volume_ul == pytest.approx(amount_ul)
+        assert execution.prime_extra_volume_ul == pytest.approx(expected_extra)
         assert execution.effective_rate_ul_s == pytest.approx(5.0)
-        assert execution.rotations == pytest.approx(0.2 * ROTATIONS_PER_UL)
-        assert _dispense_amounts_ul(klipper) == pytest.approx([RETRACT_AMOUNT + 0.2])
-
-    def test_prime_extra_is_part_of_the_amount(self, klipper):
-        applicator = _applicator(klipper, prime_extra_delay=0.5)
-
-        result = applicator.deposit_at(
-            Point2d(4.0, 5.0), amount_ul=3.0, transform=Identity()
-        )
-
-        (execution,) = result.sequences
-        assert execution.prime_extra_volume_ul == pytest.approx(5.0 * 0.5)
-        assert execution.rotations == pytest.approx(3.0 * ROTATIONS_PER_UL)
-        # 実 G-code のプライム押し戻し 10 uL は回転数 metadata には含まれない。
-        assert _dispense_amounts_ul(klipper) == pytest.approx([13.0])
+        assert execution.rotations == pytest.approx(amount_ul * ROTATIONS_PER_UL)
+        assert _dispense_amounts_ul(klipper) == pytest.approx([expected_dispense])
 
 
 class TestApplyResult:

@@ -336,11 +336,13 @@ class TestPages:
         assert 'id="settings-filter"' not in form
         assert 'id="settings-filter"' in text
 
-    def test_unknown_feature_returns_404(self, client: TestClient):
-        assert client.get("/no-such-feature").status_code == 404
-
-    def test_unknown_old_slug_returns_404(self, client: TestClient):
-        assert client.get("/posctrl/no-such-feature").status_code == 404
+    @pytest.mark.parametrize(
+        "path",
+        ["/no-such-feature", "/posctrl/no-such-feature"],
+        ids=["unknown-feature", "unknown-old-slug"],
+    )
+    def test_unknown_url_returns_404(self, client: TestClient, path: str):
+        assert client.get(path).status_code == 404
 
 
 class TestStaticAssets:
@@ -708,15 +710,32 @@ class TestNozzleCapPage:
     [solder.nozzle.cap] なし）のときは「未記録」を表示する。
     """
 
-    def test_partially_recorded_cap_shows_placeholder(
-        self, partial_nozzle_cap: Path, client: TestClient
+    @pytest.mark.parametrize(
+        ("fixture_name", "expected_fragments"),
+        [
+            pytest.param(
+                "partial_nozzle_cap",
+                ("未記録", 'data-testid="config-error"'),
+                id="partial-cap",
+            ),
+            pytest.param("partial_nozzle_clean", ("未記録",), id="partial-clean"),
+        ],
+    )
+    def test_partially_recorded_position_shows_placeholder(
+        self,
+        request: pytest.FixtureRequest,
+        client: TestClient,
+        fixture_name: str,
+        expected_fragments: tuple[str, ...],
     ):
-        """X だけ手で書いた状態（設定エラー）でも 500 にせず、「未記録」と理由を出す."""
+        """座標が欠けた設定エラー状態でも 500 にせず、「未記録」と理由を出す."""
+        request.getfixturevalue(fixture_name)
+
         response = client.get("/nozzle_cap")
 
         assert response.status_code == 200
-        assert "未記録" in response.text
-        assert 'data-testid="config-error"' in response.text
+        for fragment in expected_fragments:
+            assert fragment in response.text
 
     def test_shows_cleaning_controls_and_settings(self, client: TestClient):
         """記録・試運転・設定変更を同じページで行える（座標は記録ボタンから保存する）."""
@@ -734,41 +753,37 @@ class TestNozzleCapPage:
         # 座標は記録ボタンの管轄なので手打ち欄を並べない
         assert "solder.nozzle.clean.position" not in response.text
 
-    def test_partially_recorded_clean_shows_placeholder(
-        self, partial_nozzle_clean: Path, client: TestClient
+    @pytest.mark.parametrize(
+        ("toml_section", "expected_label"),
+        [
+            pytest.param(
+                "\n[solder.nozzle.clean]\nx = 10.0\ny = 20.0\nz = -30.0\npress_depth = 0.4\n",
+                "(10.00, 20.00, -30.00) mm",
+                id="clean",
+            ),
+            pytest.param(
+                "\n[solder.nozzle.cap]\nx = 10.0\ny = 20.0\nz = -3.5\n",
+                "X10.000 Y20.000 Z-3.500",
+                id="cap",
+            ),
+        ],
+    )
+    def test_shows_recorded_position_label_from_server(
+        self,
+        config_dir: Path,
+        client: TestClient,
+        toml_section: str,
+        expected_label: str,
     ):
-        """座標の無い `[solder.nozzle.clean]` でも 500 にせず「未記録」を出す."""
-        response = client.get("/nozzle_cap")
-
-        assert response.status_code == 200
-        assert "未記録" in response.text
-
-    def test_shows_recorded_clean_label_from_server(
-        self, config_dir: Path, client: TestClient
-    ):
-        """表示文字列はサーバーが組んだ label をそのまま出す."""
+        """表示文字列はサーバーが組んだ label をそのまま出す（テンプレートで書式を組まない）."""
         path = config_dir / "machine.toml"
         with path.open("a", encoding="utf-8") as machine_toml:
-            machine_toml.write(
-                "\n[solder.nozzle.clean]\nx = 10.0\ny = 20.0\nz = -30.0\npress_depth = 0.4\n"
-            )
+            machine_toml.write(toml_section)
 
         response = client.get("/nozzle_cap")
 
         # 同じページの設定ラベルに当たらないよう、label 文字列そのものを見る
-        assert "(10.00, 20.00, -30.00) mm" in response.text
-
-    def test_shows_recorded_cap_label_from_server(
-        self, config_dir: Path, client: TestClient
-    ):
-        """キャップ位置も、サーバーが組んだ label をそのまま出す（テンプレートで書式を組まない）."""
-        path = config_dir / "machine.toml"
-        with path.open("a", encoding="utf-8") as machine_toml:
-            machine_toml.write("\n[solder.nozzle.cap]\nx = 10.0\ny = 20.0\nz = -3.5\n")
-
-        response = client.get("/nozzle_cap")
-
-        assert "X10.000 Y20.000 Z-3.500" in response.text
+        assert expected_label in response.text
 
 
 class TestCommissioningPage:
@@ -901,23 +916,75 @@ class TestUnsetMachineSettingsShowResolvedValues:
     保ち、frontend は既定値を持たない。
     """
 
-    def test_copper_detection_renders_resolved_canny_values(
-        self, machine_toml_without_defaulted_keys: Path, client: TestClient
+    @pytest.mark.parametrize(
+        ("url", "expected_fragments", "absent_fragments"),
+        [
+            pytest.param(
+                "/copper_detection",
+                (
+                    "canny",
+                    "設定に保存",
+                    'id="canny-low"',
+                    'id="canny-high"',
+                    # PadAlign の既定値（canny_low=100 / canny_high=200 / blur_ksize=5）
+                    "blur_ksize: 5",
+                    '<span id="canny-low-value" class="canny-value">100</span>',
+                    '<span id="canny-high-value" class="canny-value">200</span>',
+                ),
+                (
+                    "sharpen-amount",
+                    # スライダーの value がそのまま PUT されるので、捏造した 0 を載せない
+                    '<span id="canny-low-value" class="canny-value">0</span>',
+                    "blur_ksize: 0",
+                ),
+                id="copper_detection",
+            ),
+            pytest.param(
+                "/loading",
+                (
+                    # SolderConfig.paste_density の既定値
+                    '<dd>3.780 <span class="unit">mg/uL</span></dd>',
+                    # machine.toml に書かれているキーは書かれている値のまま
+                    ">45.783133</output>",
+                ),
+                ('<dd>0.000 <span class="unit">mg/uL</span></dd>',),
+                id="loading",
+            ),
+            pytest.param(
+                "/paste_solder",
+                (
+                    "逐次位置合わせ対象の最大短辺",
+                    '<span class="unit">mm</span>',
+                ),
+                (),
+                id="paste_solder",
+            ),
+        ],
+    )
+    def test_unset_machine_settings_render_resolved_values(
+        self,
+        machine_toml_without_defaulted_keys: Path,
+        client: TestClient,
+        url: str,
+        expected_fragments: tuple[str, ...],
+        absent_fragments: tuple[str, ...],
     ):
-        text = client.get("/copper_detection").text
+        response = client.get(url)
 
-        assert "canny" in text
-        assert "設定に保存" in text
-        assert 'id="canny-low"' in text
-        assert 'id="canny-high"' in text
-        assert "sharpen-amount" not in text
-        # PadAlign の既定値（canny_low=100 / canny_high=200 / blur_ksize=5）
-        assert "blur_ksize: 5" in text
-        assert '<span id="canny-low-value" class="canny-value">100</span>' in text
-        assert '<span id="canny-high-value" class="canny-value">200</span>' in text
-        # スライダーの value がそのまま PUT されるので、捏造した 0 を載せない
-        assert '<span id="canny-low-value" class="canny-value">0</span>' not in text
-        assert "blur_ksize: 0" not in text
+        assert response.status_code == 200
+        for fragment in expected_fragments:
+            assert fragment in response.text
+        for fragment in absent_fragments:
+            assert fragment not in response.text
+        if url == "/paste_solder":
+            input_tag = re.search(
+                r'<input[^>]*name="alignment\.refine_max_short_side"[^>]*>',
+                response.text,
+            )
+            assert input_tag is not None
+            assert 'type="number"' in input_tag.group()
+            assert 'value=""' in input_tag.group()
+            assert 'placeholder="0.4"' in input_tag.group()
 
     def test_nozzle_clean_form_renders_resolved_values(
         self, config_dir: Path, client: TestClient
@@ -940,34 +1007,6 @@ class TestUnsetMachineSettingsShowResolvedValues:
         assert 'placeholder="0.5"' in text
         assert 'placeholder="2.0"' in text
         assert 'placeholder="2"' in text
-
-    def test_loading_renders_resolved_paste_density(
-        self, machine_toml_without_defaulted_keys: Path, client: TestClient
-    ):
-        text = client.get("/loading").text
-
-        # SolderConfig.paste_density の既定値
-        assert '<dd>3.780 <span class="unit">mg/uL</span></dd>' in text
-        assert '<dd>0.000 <span class="unit">mg/uL</span></dd>' not in text
-        # machine.toml に書かれているキーは書かれている値のまま
-        assert ">45.783133</output>" in text
-
-    def test_paste_solder_renders_resolved_refinement_threshold(
-        self, machine_toml_without_defaulted_keys: Path, client: TestClient
-    ):
-        response = client.get("/paste_solder")
-
-        assert response.status_code == 200
-        assert "逐次位置合わせ対象の最大短辺" in response.text
-        input_tag = re.search(
-            r'<input[^>]*name="alignment\.refine_max_short_side"[^>]*>',
-            response.text,
-        )
-        assert input_tag is not None
-        assert 'type="number"' in input_tag.group()
-        assert 'value=""' in input_tag.group()
-        assert 'placeholder="0.4"' in input_tag.group()
-        assert '<span class="unit">mm</span>' in response.text
 
 
 class TestUnresolvableMachineSettingsAreNotFabricated:
@@ -1206,18 +1245,16 @@ class TestLegacyUrls:
         assert response.headers["location"] == new
 
     @pytest.mark.parametrize(
-        "path", ["/m/uitest/pasting/no-such-feature", "/m/uitest/no-such-tab/loading"]
+        "path",
+        [
+            pytest.param("/m/uitest/pasting/no-such-feature", id="unknown-feature"),
+            pytest.param("/m/uitest/no-such-tab/loading", id="unknown-tab"),
+            # /m/ の下で route に当たらない URL を、マシン非依存の入口として自機へ飛ばさない
+            pytest.param("/m/uitest/a/b/c", id="deep-unknown-machine-url"),
+        ],
     )
     def test_unknown_old_url_returns_404(self, client: TestClient, path: str):
-        assert client.get(path).status_code == 404
-
-    def test_deep_unknown_machine_url_returns_404_instead_of_looping(
-        self, client: TestClient
-    ):
-        """/m/ の下で route に当たらない URL を、マシン非依存の入口として自機へ飛ばさない."""
-        response = client.get("/m/uitest/a/b/c", follow_redirects=False)
-
-        assert response.status_code == 404
+        assert client.get(path, follow_redirects=False).status_code == 404
 
 
 class TestWithoutMachines:

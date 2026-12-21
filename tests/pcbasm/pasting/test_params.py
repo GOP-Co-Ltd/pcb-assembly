@@ -33,9 +33,9 @@ def _params(**overrides: object) -> PasteParams:
 
 
 class TestPasteParamFields:
-    def test_field_names_are_fixed(self):
+    def test_field_names_and_metadata_follow_attrs_fields_in_order(self):
         """項目名は基板ごとの override（board_settings）の鍵なので変えない."""
-        assert PASTE_PARAM_NAMES == (
+        expected_names = (
             "paste_order",
             "dispense_mode",
             "line_direction",
@@ -48,8 +48,7 @@ class TestPasteParamFields:
             "micro_line_z_start",
             "micro_line_z_end",
         )
-
-    def test_field_metadata_follows_attrs_fields_in_order(self):
+        assert PASTE_PARAM_NAMES == expected_names
         assert tuple(field.name for field in PASTE_PARAM_FIELDS) == tuple(
             f.name for f in attrs.fields(PasteParams)
         )

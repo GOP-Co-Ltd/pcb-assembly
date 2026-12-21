@@ -262,8 +262,6 @@ class TestServices:
         assert result.returncode != 0
         assert host.files() == {}
         assert host.calls() == []
-        assert host.files() == {}
-        assert host.calls() == []
 
     def test_changed_unit_is_replaced_and_restarted(self, host: Host):
         env = host.env()

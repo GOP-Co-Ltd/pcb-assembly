@@ -31,14 +31,12 @@ class TestPath:
     )
     def test_length(self, points, expected_length):
         path = Path(points)
+        length = path.length()
 
-        assert path.length() == expected_length
-
-    @pytest.mark.parametrize("points", [[], [Point3d(1.0, 2.0, 3.0)]])
-    def test_length_of_a_degenerate_path_is_a_float(self, points):
         # 点塗布は 1 点経路になる。暗黙変換を拒否する metadata schema が
         # int の 0 を受け付けないので、区間が無くても float を返す。
-        assert isinstance(Path(points).length(), float)
+        assert type(length) is float
+        assert length == expected_length
 
     def test_transformed_applies_the_transform_to_every_point(self):
         # Composeは self[0] → self[1] の順で適用される。

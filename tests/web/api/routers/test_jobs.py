@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -72,16 +71,21 @@ def _wait_job_status(
     client: TestClient, status: str, *, timeout: float = 60.0
 ) -> dict[str, Any]:
     """GET /api/jobs/current をポーリングして指定ステータスを待つ."""
-    deadline = time.monotonic() + timeout
-    job: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
+    matched: list[dict[str, Any]] = []
+
+    def reached() -> bool:
         job = _current_job(client)
-        if job is not None and job["status"] == status:
-            return job
-        if job is not None and job["status"] in _TERMINAL and status not in _TERMINAL:
+        if job is None:
+            return False
+        if job["status"] == status:
+            matched.append(job)
+            return True
+        if job["status"] in _TERMINAL and status not in _TERMINAL:
             pytest.fail(f"終端 {job['status']} に到達: {job}")
-        time.sleep(0.02)
-    pytest.fail(f"{timeout}s 以内に status={status} になりませんでした: {job}")
+        return False
+
+    polling.wait_until(reached, timeout=timeout, what=f"status={status}")
+    return matched[0]
 
 
 def _register_gated(
@@ -215,16 +219,20 @@ class TestJobCatalogApi:
         assert jobs["generate_rect_pcb"]["provides_preview"] is False
         assert jobs["generate_rect_pcb"]["loading"] is None
 
-    def test_loading_panel_defaults_reflect_saved_defaults(
+    def test_saved_defaults_reflect_in_params_and_loading_panel(
         self, client: TestClient, backend: Backend
     ):
-        """ローディング欄の既定値は、フォームと同じく保存済み既定値を反映して返る."""
+        """保存済み既定値が ParamSpec.default とローディング欄の両方に反映されて返る（SSR と同じ）."""
         backend.selection.merge_job_param_defaults(
             "loading", {"amount": 0.2, "rate": 1.5}
         )
 
-        loading = _jobs_by_name(client)["loading"]["loading"]
+        job = _jobs_by_name(client)["loading"]
+        params = {p["name"]: p for p in job["params"]}
+        loading = job["loading"]
 
+        assert params["amount"]["default"] == 0.2
+        assert params["rate"]["default"] == 1.5
         assert loading["amount"] == 0.2
         assert loading["rotation"] == {
             "rotations": 5.0,
@@ -271,17 +279,6 @@ class TestJobCatalogApi:
             "label": "円検出のハイパラ",
             "advanced": True,
         }
-
-    def test_params_reflect_saved_defaults(self, client: TestClient, backend: Backend):
-        """保存済み既定値が ParamSpec.default に反映された状態で返る（SSR と同じ）."""
-        backend.selection.merge_job_param_defaults(
-            "loading", {"amount": 0.2, "rate": 1.5}
-        )
-
-        params = {p["name"]: p for p in _jobs_by_name(client)["loading"]["params"]}
-
-        assert params["amount"]["default"] == 0.2
-        assert params["rate"]["default"] == 1.5
 
     def test_params_ignore_type_mismatched_saved_values(
         self, client: TestClient, app: FastAPI, backend: Backend
@@ -349,21 +346,23 @@ class TestStartJob:
         assert response.status_code == 404
 
     @pytest.mark.parametrize(
-        "params",
+        ("url", "body"),
         [
-            {"steps": "many"},  # 型不一致
-            {"no_such_param": 1.0},  # 未知キー
+            pytest.param(
+                "/api/jobs/job_demo", {"params": {"steps": "many"}}, id="type-mismatch"
+            ),
+            pytest.param(
+                "/api/jobs/job_demo",
+                {"params": {"no_such_param": 1.0}},
+                id="unknown-key",
+            ),
+            pytest.param("/api/jobs/extract_pcb", {}, id="missing-pcb-selection"),
         ],
     )
-    def test_invalid_params_return_400(
-        self, client: TestClient, params: dict[str, object]
+    def test_invalid_start_returns_400(
+        self, client: TestClient, url: str, body: dict[str, object]
     ):
-        response = client.post("/api/jobs/job_demo", json={"params": params})
-
-        assert response.status_code == 400
-
-    def test_requires_pcb_without_selection_returns_400(self, client: TestClient):
-        response = client.post("/api/jobs/extract_pcb", json={})
+        response = client.post(url, json=body)
 
         assert response.status_code == 400
 
@@ -486,30 +485,19 @@ class TestCurrentAndAbort:
     def test_current_is_null_before_any_job(self, client: TestClient):
         assert _current_job(client) is None
 
-    def test_current_reports_running_then_succeeded(
-        self, client: TestClient, app: FastAPI
-    ):
-        gate = _register_gated(app)
-        assert client.post("/api/jobs/gated_router", json={}).status_code == 201
-
-        running = _wait_job_status(client, "running")
-        assert running["name"] == "gated_router"
-
-        gate.set()
-        done = _wait_job_status(client, "succeeded")
-        assert done["error"] is None
-
-    def test_current_reports_elapsed_seconds_kept_after_completion(
+    def test_current_reports_lifecycle_and_elapsed_seconds(
         self, client: TestClient, app: FastAPI, backend: Backend
     ):
         gate = _register_gated(app)
         assert client.post("/api/jobs/gated_router", json={}).status_code == 201
         running = _wait_job_status(client, "running")
+        assert running["name"] == "gated_router"
 
         gate.set()
         polling.wait_until(lambda: backend.lock.owner is None)
         done = _wait_job_status(client, "succeeded")
 
+        assert done["error"] is None
         assert done["elapsed_seconds"] >= running["elapsed_seconds"] >= 0.0
         assert _current_job(client) == done
 
@@ -526,16 +514,15 @@ class TestCurrentAndAbort:
         assert response.json()["aborted"] is True
         _wait_job_status(client, "aborted")
 
-    def test_abort_without_active_job_returns_409(self, client: TestClient):
-        response = client.post("/api/jobs/current/abort")
-
-        assert response.status_code == 409
-
-    def test_abort_after_terminal_returns_409(self, client: TestClient, app: FastAPI):
-        gate = _register_gated(app)
-        assert client.post("/api/jobs/gated_router", json={}).status_code == 201
-        gate.set()
-        _wait_job_status(client, "succeeded")
+    @pytest.mark.parametrize("after_terminal", [False, True], ids=["none", "terminal"])
+    def test_abort_without_active_job_returns_409(
+        self, client: TestClient, app: FastAPI, after_terminal: bool
+    ):
+        if after_terminal:
+            gate = _register_gated(app)
+            assert client.post("/api/jobs/gated_router", json={}).status_code == 201
+            gate.set()
+            _wait_job_status(client, "succeeded")
 
         response = client.post("/api/jobs/current/abort")
 

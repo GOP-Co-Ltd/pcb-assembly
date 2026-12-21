@@ -28,10 +28,7 @@ from pcbasm.pasting.paste_volume.dataset.plan import (
     plan_dot_grid,
     plan_views,
     preview_dot_grid,
-    validate_capture_reach,
     validate_crop_in_frame,
-    validate_dispense_reach,
-    validate_min_rotations,
 )
 
 # 板 20x20 / 余白 2 → 有効領域 Rect(2, 2, 16, 16)。セル 2 + 間隔 1 = ピッチ 3 で
@@ -70,43 +67,62 @@ def _planned(**overrides: float | int) -> DotGridPlan:
 class TestDotGridSpec:
     """セル格子・量スイープ設定の None 返却バリデーションと派生量."""
 
-    def test_valid_spec_returns_none(self):
-        assert _spec().validate() is None
-
-    def test_sample_count_is_divisions_times_samples_per_volume(self):
-        assert _spec(volume_divisions=5, samples_per_volume=3).sample_count == 15
-        assert _spec(volume_divisions=1, samples_per_volume=1).sample_count == 1
-
-    def test_target_count_adds_the_blank_cells_to_the_dispensed_samples(self):
-        spec = _spec(volume_divisions=5, samples_per_volume=3, blank_count=4)
-
-        assert spec.target_count == 19
-
-    def test_zero_blank_count_leaves_the_target_count_at_the_sample_count(self):
-        spec = _spec(volume_divisions=5, samples_per_volume=3, blank_count=0)
-
-        assert spec.validate() is None
-        assert spec.target_count == spec.sample_count
-
-    def test_volumes_are_equally_spaced_between_min_and_max(self):
-        volumes = _spec(
-            volume_min_ul=0.05, volume_max_ul=0.2, volume_divisions=4
-        ).volumes_ul
-
-        assert volumes == pytest.approx((0.05, 0.1, 0.15, 0.2))
-
-    def test_single_division_uses_minimum_volume_only(self):
-        volumes = _spec(
-            volume_min_ul=0.05, volume_max_ul=0.2, volume_divisions=1
-        ).volumes_ul
-
-        assert volumes == pytest.approx((0.05,))
-
-    def test_equal_min_and_max_degenerates_to_one_volume_value(self):
-        spec = _spec(volume_min_ul=0.1, volume_max_ul=0.1, volume_divisions=5)
+    @pytest.mark.parametrize(
+        (
+            "divisions",
+            "samples_per_volume",
+            "blank_count",
+            "expected_sample",
+            "expected_target",
+        ),
+        [
+            (5, 3, 4, 15, 19),
+            (1, 1, 4, 1, 5),
+            (5, 3, 0, 15, 15),
+        ],
+    )
+    def test_sample_and_target_counts(
+        self,
+        divisions: int,
+        samples_per_volume: int,
+        blank_count: int,
+        expected_sample: int,
+        expected_target: int,
+    ):
+        spec = _spec(
+            volume_divisions=divisions,
+            samples_per_volume=samples_per_volume,
+            blank_count=blank_count,
+        )
 
         assert spec.validate() is None
-        assert list(spec.volumes_ul) == pytest.approx([0.1] * len(spec.volumes_ul))
+        assert spec.sample_count == expected_sample
+        assert spec.target_count == expected_target
+
+    @pytest.mark.parametrize(
+        ("volume_min_ul", "volume_max_ul", "volume_divisions", "expected"),
+        [
+            (0.05, 0.2, 4, (0.05, 0.1, 0.15, 0.2)),
+            (0.05, 0.2, 1, (0.05,)),
+            (0.1, 0.1, 5, (0.1, 0.1, 0.1, 0.1, 0.1)),
+        ],
+        ids=["equally-spaced", "single-division", "equal-min-max"],
+    )
+    def test_volumes_ul_schedule(
+        self,
+        volume_min_ul: float,
+        volume_max_ul: float,
+        volume_divisions: int,
+        expected: tuple[float, ...],
+    ):
+        spec = _spec(
+            volume_min_ul=volume_min_ul,
+            volume_max_ul=volume_max_ul,
+            volume_divisions=volume_divisions,
+        )
+
+        assert spec.validate() is None
+        assert spec.volumes_ul == pytest.approx(expected)
 
     def test_crop_size_may_equal_the_cell_pitch(self):
         spec = _spec(cell_size_mm=2.0, cell_gap_mm=1.0, crop_size_mm=3.0)
@@ -514,8 +530,7 @@ class TestValidateCaptureReach:
         plan = _planned()
 
         assert (
-            validate_capture_reach(
-                plan,
+            plan.validate_capture_reach(
                 _views(4, 1.0),
                 board_to_stage=Shift(100.0, 50.0),
                 limits=_limits(300.0, 300.0),
@@ -526,8 +541,7 @@ class TestValidateCaptureReach:
     def test_rejects_when_a_view_offset_crosses_the_soft_limit(self):
         plan = _planned()
 
-        error = validate_capture_reach(
-            plan,
+        error = plan.validate_capture_reach(
             _views(4, 1.0),
             board_to_stage=Shift(100.0, 50.0),
             limits=_limits(100.5, 300.0),
@@ -543,8 +557,7 @@ class TestValidateCaptureReach:
         # 検査対象であることを「全点が入る限界」で確認する。
         assert last_blank >= 1
         assert (
-            validate_capture_reach(
-                plan,
+            plan.validate_capture_reach(
                 _views(0, 1.0),
                 board_to_stage=Shift(0.0, 0.0),
                 limits=_limits(20.0, 20.0),
@@ -552,8 +565,7 @@ class TestValidateCaptureReach:
             is None
         )
         assert (
-            validate_capture_reach(
-                plan,
+            plan.validate_capture_reach(
                 _views(0, 1.0),
                 board_to_stage=Shift(0.0, 0.0),
                 limits=_limits(5.0, 20.0),
@@ -569,8 +581,7 @@ class TestValidateDispenseReach:
         plan = _planned()
 
         assert (
-            validate_dispense_reach(
-                plan,
+            plan.validate_dispense_reach(
                 board_to_machine=Shift(100.0, 50.0),
                 limits=_limits(300.0, 300.0),
             )
@@ -588,13 +599,13 @@ class TestValidateDispenseReach:
         limits = _limits(20.0, 26.0)
 
         assert (
-            validate_capture_reach(
-                plan, _views(0, 1.0), board_to_stage=board_to_stage, limits=limits
+            plan.validate_capture_reach(
+                _views(0, 1.0), board_to_stage=board_to_stage, limits=limits
             )
             is None
         )
-        error = validate_dispense_reach(
-            plan, board_to_machine=board_to_machine, limits=limits
+        error = plan.validate_dispense_reach(
+            board_to_machine=board_to_machine, limits=limits
         )
 
         assert error is not None
@@ -613,14 +624,14 @@ class TestValidateDispenseReach:
         assert plan.cells[0].center.x == pytest.approx(6.0)
         assert plan.blanks[0].center.x == pytest.approx(12.0)
         assert (
-            validate_dispense_reach(
-                plan, board_to_machine=Shift(0.0, 0.0), limits=limits
+            plan.validate_dispense_reach(
+                board_to_machine=Shift(0.0, 0.0), limits=limits
             )
             is None
         )
         assert (
-            validate_capture_reach(
-                plan, _views(0, 1.0), board_to_stage=Shift(0.0, 0.0), limits=limits
+            plan.validate_capture_reach(
+                _views(0, 1.0), board_to_stage=Shift(0.0, 0.0), limits=limits
             )
             is not None
         )
@@ -631,39 +642,32 @@ class TestValidateMinRotations:
 
     def test_accepts_a_minimum_volume_above_the_rotation_floor(self):
         assert (
-            validate_min_rotations(_spec(volume_min_ul=0.05), rotations_per_ul=20.0)
+            _spec(volume_min_ul=0.05).validate_min_rotations(rotations_per_ul=20.0)
             is None
         )
 
     def test_rejects_a_minimum_volume_that_barely_turns_the_stepper(self):
         # 0.05 uL x 0.001 rev/uL = 5e-5 rev で 1 マイクロステップに届かない
-        error = validate_min_rotations(
-            _spec(volume_min_ul=0.05), rotations_per_ul=0.001
-        )
+        error = _spec(volume_min_ul=0.05).validate_min_rotations(rotations_per_ul=0.001)
 
         assert error is not None
         assert "0.05" in error
 
-    def test_boundary_at_the_rotation_floor_is_accepted(self):
+    @pytest.mark.parametrize(
+        ("rotations_per_ul", "accepted"),
+        [(2.0, True), (1.9, False)],
+        ids=["at-floor", "below-floor"],
+    )
+    def test_rotation_floor_boundary(self, rotations_per_ul: float, accepted: bool):
         # 0.05 uL x 2.0 rev/uL = 0.1 rev = 既定の下限そのもの
-        assert (
-            validate_min_rotations(
-                _spec(volume_min_ul=0.05), rotations_per_ul=2.0, min_rotations=0.1
-            )
-            is None
+        error = _spec(volume_min_ul=0.05).validate_min_rotations(
+            rotations_per_ul=rotations_per_ul, min_rotations=0.1
         )
-
-    def test_just_below_the_rotation_floor_is_rejected(self):
-        assert (
-            validate_min_rotations(
-                _spec(volume_min_ul=0.05), rotations_per_ul=1.9, min_rotations=0.1
-            )
-            is not None
-        )
+        assert (error is None) is accepted
 
     @pytest.mark.parametrize("rotations_per_ul", [0.0, -1.0, float("nan")])
     def test_rejects_invalid_rotations_per_ul(self, rotations_per_ul: float):
-        error = validate_min_rotations(_spec(), rotations_per_ul=rotations_per_ul)
+        error = _spec().validate_min_rotations(rotations_per_ul=rotations_per_ul)
 
         assert error is not None
         assert "rotations_per_ul" in error

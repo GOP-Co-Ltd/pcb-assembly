@@ -69,40 +69,49 @@ class TestLoadBoard:
 
     # components プロパティ
 
-    def test_components_extracts_all_components(self, pcb: Board):
+    @pytest.mark.parametrize(
+        ("designator", "expected"),
+        [
+            (
+                "U1",
+                {
+                    "value": "ATtiny85",
+                    "package": "SOT-23-6",
+                    "x": 10.0,
+                    "y": 10.0,
+                    "rotation": 0.0,
+                    "layer": Layer.TOP,
+                },
+            ),
+            ("D1", {"rotation": 90.0}),
+            ("R3", {"layer": Layer.BOTTOM}),
+        ],
+    )
+    def test_components_extracts_expected_attributes(
+        self, pcb: Board, designator: str, expected: dict[str, object]
+    ):
         assert len(pcb.components) == 7
-
-    def test_components_extracts_component_attributes(self, pcb: Board):
-        u1 = next(c for c in pcb.components if c.designator == "U1")
-        assert u1.value == "ATtiny85"
-        assert u1.package == "SOT-23-6"
-        assert u1.position.x == pytest.approx(10.0)
-        assert u1.position.y == pytest.approx(10.0)
-        assert u1.rotation == pytest.approx(0.0)
-        assert u1.layer == Layer.TOP
-
-    def test_components_extracts_rotated_component(self, pcb: Board):
-        d1 = next(c for c in pcb.components if c.designator == "D1")
-        assert d1.rotation == pytest.approx(90.0)
-
-    def test_components_extracts_bottom_layer_component(self, pcb: Board):
-        r3 = next(c for c in pcb.components if c.designator == "R3")
-        assert r3.layer == Layer.BOTTOM
+        component = next(c for c in pcb.components if c.designator == designator)
+        for key, value in expected.items():
+            actual = (
+                getattr(component.position, key)
+                if key in ("x", "y")
+                else getattr(component, key)
+            )
+            assert actual == (
+                pytest.approx(value) if isinstance(value, float) else value
+            )
 
     # pads プロパティ
 
-    def test_pads_extracts_all_pads(self, pcb: Board):
+    def test_pads_extracts_expected_attributes(self, pcb: Board):
         assert len(pcb.pads) == 18
-
-    def test_pads_extracts_pad_attributes(self, pcb: Board):
         u1_pad1 = next(
             p for p in pcb.pads if p.designator == "U1" and p.pad_number == "1"
         )
         assert u1_pad1.net_name == "GND"
         assert u1_pad1.layer == Layer.TOP
         assert u1_pad1.is_custom_shape is False
-
-    def test_pads_extracts_bottom_layer_pad(self, pcb: Board):
         r3_pads = [p for p in pcb.pads if p.designator == "R3"]
         assert len(r3_pads) == 2
         assert all(p.layer == Layer.BOTTOM for p in r3_pads)

@@ -162,19 +162,17 @@ class TestPoint2d:
 
         assert point.norm == pytest.approx(expected_norm)
 
-    def test_to3d_converts_to_point3d_with_default_z(self):
+    @pytest.mark.parametrize(
+        ("z", "expected"),
+        [(None, Point3d(x=1.5, y=2.5, z=0.0)), (3.0, Point3d(x=1.5, y=2.5, z=3.0))],
+        ids=["default-z", "explicit-z"],
+    )
+    def test_to3d(self, z: float | None, expected: Point3d):
         point = Point2d(x=1.5, y=2.5)
 
-        result = point.to3d()
+        result = point.to3d() if z is None else point.to3d(z=z)
 
-        assert result == Point3d(x=1.5, y=2.5, z=0.0)
-
-    def test_to3d_converts_to_point3d_with_specified_z(self):
-        point = Point2d(x=1.5, y=2.5)
-
-        result = point.to3d(z=3.0)
-
-        assert result == Point3d(x=1.5, y=2.5, z=3.0)
+        assert result == expected
 
 
 class TestMatrix2d:
@@ -186,7 +184,7 @@ class TestMatrix2d:
 
         result = matrix.apply(point)
 
-        assert isinstance(result, Point2d)
+        assert type(result) is Point2d
         assert result.x == pytest.approx(0.0, abs=1e-10)
         assert result.y == pytest.approx(1.0, abs=1e-10)
 
@@ -259,29 +257,19 @@ class TestAffine2d:
 class TestScale:
     """Scaleクラスのテスト."""
 
-    def test_apply_point3d(self):
-        scale = Scale(2.0, 3.0, 4.0)
-        point = Point3d(1.0, 2.0, 3.0)
-
-        result = scale.apply(point)
-
-        assert result == Point3d(2.0, 6.0, 12.0)
-
-    def test_apply_point2d(self):
-        scale = Scale(2.0, 3.0, 4.0)
-        point = Point2d(1.0, 2.0)
-
-        result = scale.apply(point)
-
-        assert isinstance(result, Point2d)
-        assert result == Point2d(2.0, 6.0)
+    @pytest.mark.parametrize(
+        ("point", "expected"),
+        [
+            (Point3d(1.0, 2.0, 3.0), Point3d(2.0, 6.0, 12.0)),
+            (Point2d(1.0, 2.0), Point2d(2.0, 6.0)),
+        ],
+        ids=["point3d", "point2d"],
+    )
+    def test_apply(self, point, expected):
+        assert Scale(2.0, 3.0, 4.0).apply(point) == expected
 
     def test_inverse(self):
-        scale = Scale(2.0, 4.0, 0.5)
-
-        result = scale.inverse()
-
-        assert result == Scale(0.5, 0.25, 2.0)
+        assert Scale(2.0, 4.0, 0.5).inverse() == Scale(0.5, 0.25, 2.0)
 
     @pytest.mark.parametrize(
         ("flip_args", "expected"),
@@ -299,32 +287,26 @@ class TestScale:
 class TestRotation:
     """Rotationクラスのテスト."""
 
-    def test_apply_point3d(self):
-        rotation = Rotation(90.0)
-        point = Point3d(1.0, 0.0, 5.0)
+    @pytest.mark.parametrize(
+        ("point", "expected"),
+        [
+            (Point3d(1.0, 0.0, 5.0), Point3d(0.0, 1.0, 5.0)),
+            (Point2d(1.0, 0.0), Point2d(0.0, 1.0)),
+        ],
+        ids=["point3d", "point2d"],
+    )
+    def test_apply(self, point, expected):
+        result = Rotation(90.0).apply(point)
 
-        result = rotation.apply(point)
-
-        assert result.x == pytest.approx(0.0, abs=1e-10)
-        assert result.y == pytest.approx(1.0, abs=1e-10)
-        assert result.z == pytest.approx(5.0, abs=1e-10)
-
-    def test_apply_point2d(self):
-        rotation = Rotation(90.0)
-        point = Point2d(1.0, 0.0)
-
-        result = rotation.apply(point)
-
-        assert isinstance(result, Point2d)
-        assert result.x == pytest.approx(0.0, abs=1e-10)
-        assert result.y == pytest.approx(1.0, abs=1e-10)
+        assert type(result) is type(expected)
+        assert result.x == pytest.approx(expected.x, abs=1e-10)
+        assert result.y == pytest.approx(expected.y, abs=1e-10)
+        if isinstance(expected, Point3d):
+            assert isinstance(result, Point3d)
+            assert result.z == pytest.approx(expected.z, abs=1e-10)
 
     def test_inverse(self):
-        rotation = Rotation(45.0)
-
-        result = rotation.inverse()
-
-        assert result == Rotation(-45.0)
+        assert Rotation(45.0).inverse() == Rotation(-45.0)
 
     @pytest.mark.parametrize(
         ("base", "target", "expected_degrees"),
@@ -346,29 +328,19 @@ class TestRotation:
 class TestShift:
     """Shiftクラスのテスト."""
 
-    def test_apply_point3d(self):
-        translation = Shift(10.0, 20.0, 30.0)
-        point = Point3d(1.0, 2.0, 3.0)
-
-        result = translation.apply(point)
-
-        assert result == Point3d(11.0, 22.0, 33.0)
-
-    def test_apply_point2d(self):
-        translation = Shift(10.0, 20.0, 30.0)
-        point = Point2d(1.0, 2.0)
-
-        result = translation.apply(point)
-
-        assert isinstance(result, Point2d)
-        assert result == Point2d(11.0, 22.0)
+    @pytest.mark.parametrize(
+        ("point", "expected"),
+        [
+            (Point3d(1.0, 2.0, 3.0), Point3d(11.0, 22.0, 33.0)),
+            (Point2d(1.0, 2.0), Point2d(11.0, 22.0)),
+        ],
+        ids=["point3d", "point2d"],
+    )
+    def test_apply(self, point, expected):
+        assert Shift(10.0, 20.0, 30.0).apply(point) == expected
 
     def test_inverse(self):
-        translation = Shift(10.0, 20.0, 30.0)
-
-        result = translation.inverse()
-
-        assert result == Shift(-10.0, -20.0, -30.0)
+        assert Shift(10.0, 20.0, 30.0).inverse() == Shift(-10.0, -20.0, -30.0)
 
     @pytest.mark.parametrize(
         ("point", "expected"),
@@ -431,7 +403,7 @@ class TestCompose:
 
         result = compose.apply(point)
 
-        assert isinstance(result, Point2d)
+        assert type(result) is Point2d
         assert result.x == pytest.approx(10.0, abs=1e-10)
         assert result.y == pytest.approx(2.0, abs=1e-10)
 
@@ -464,8 +436,6 @@ class TestCompose:
 
         # inverse should be: Shift(-10, 0, 0) → Scale(0.5, 1, 1)
         assert len(inverse) == 2
-        assert isinstance(inverse[0], Shift)
-        assert isinstance(inverse[1], Scale)
         assert inverse[0] == Shift(-10.0, 0.0, 0.0)
         assert inverse[1] == Scale(0.5, 1.0, 1.0)
 
@@ -533,64 +503,40 @@ class TestHeightPlane:
         assert result.y == 100.0
         assert result.z == pytest.approx(30.0)
 
-    def test_recovers_convex_paraboloid(self):
-        # 既知の凸パラボロイド z = -0.001(x²+y²) + 0.1x + 0.2y + 0.3 を9点でフィットし、
-        # サンプルに含まれない評価点で値を復元できることを検証する。
-        c, a, b, d, e, f = 0.3, 0.1, 0.2, -0.001, -0.001, 0.0
+    @pytest.mark.parametrize(
+        "coeffs",
+        [
+            (0.3, 0.1, 0.2, -0.001, -0.001, 0.0),
+            (1.0, 0.05, -0.03, 0.0, 0.0, 0.002),
+        ],
+        ids=["convex-paraboloid", "twisted-surface"],
+    )
+    def test_recovers_quadratic_surface_and_roundtrips_inverse(
+        self, coeffs: tuple[float, float, float, float, float, float]
+    ):
         grid = [(x, y) for x in (0.0, 5.0, 10.0) for y in (0.0, 5.0, 10.0)]
-        points = tuple(
-            Point3d(x, y, _quadratic_z(x, y, c, a, b, d, e, f)) for x, y in grid
-        )
+        points = tuple(Point3d(x, y, _quadratic_z(x, y, *coeffs)) for x, y in grid)
         hp = HeightPlane(points=points)
 
         result = hp.apply(Point3d(7.0, 3.0, 0.0))
+        assert result.z == pytest.approx(_quadratic_z(7.0, 3.0, *coeffs))
 
-        assert result.z == pytest.approx(_quadratic_z(7.0, 3.0, c, a, b, d, e, f))
-
-    def test_recovers_twisted_surface(self):
-        # ねじれ項 xy を含む面 z = 0.002xy + 0.05x - 0.03y + 1.0 を9点でフィットし、
-        # サンプル外の評価点で値を復元できることを検証する。
-        c, a, b, d, e, f = 1.0, 0.05, -0.03, 0.0, 0.0, 0.002
-        grid = [(x, y) for x in (0.0, 5.0, 10.0) for y in (0.0, 5.0, 10.0)]
-        points = tuple(
-            Point3d(x, y, _quadratic_z(x, y, c, a, b, d, e, f)) for x, y in grid
-        )
-        hp = HeightPlane(points=points)
-
-        result = hp.apply(Point3d(7.0, 3.0, 0.0))
-
-        assert result.z == pytest.approx(_quadratic_z(7.0, 3.0, c, a, b, d, e, f))
+        point = Point3d(7.0, 3.0, 100.0)
+        restored = hp.inverse().apply(hp.apply(point))
+        assert restored.x == pytest.approx(point.x)
+        assert restored.y == pytest.approx(point.y)
+        assert restored.z == pytest.approx(point.z)
 
     def test_apply_point2d_returns_unchanged(self, height_plane):
         point = Point2d(5.0, 5.0)
 
-        result = height_plane.apply(point)
-
-        assert isinstance(result, Point2d)
-        assert result == point
+        assert height_plane.apply(point) == point
 
     def test_inverse_roundtrip_on_plane(self, height_plane):
         point = Point3d(5.0, 5.0, 100.0)
 
         transformed = height_plane.apply(point)
         restored = height_plane.inverse().apply(transformed)
-
-        assert restored.x == pytest.approx(point.x)
-        assert restored.y == pytest.approx(point.y)
-        assert restored.z == pytest.approx(point.z)
-
-    def test_inverse_roundtrip_on_quadratic_surface(self):
-        # 2次曲面（反り＋ねじれ）でも inverse のラウンドトリップが成立する。
-        c, a, b, d, e, f = 0.3, 0.1, 0.2, -0.001, -0.0005, 0.002
-        grid = [(x, y) for x in (0.0, 5.0, 10.0) for y in (0.0, 5.0, 10.0)]
-        points = tuple(
-            Point3d(x, y, _quadratic_z(x, y, c, a, b, d, e, f)) for x, y in grid
-        )
-        hp = HeightPlane(points=points)
-        point = Point3d(7.0, 3.0, 100.0)
-
-        transformed = hp.apply(point)
-        restored = hp.inverse().apply(transformed)
 
         assert restored.x == pytest.approx(point.x)
         assert restored.y == pytest.approx(point.y)

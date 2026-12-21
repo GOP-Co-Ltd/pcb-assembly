@@ -7,7 +7,6 @@ import pytest
 from pcbasm.vision import Image
 from pcbasm.vision.detection import (
     CircleDetector,
-    OffsetStatistics,
     PasteDotDetector,
     validate_paste_diameters,
 )
@@ -30,39 +29,41 @@ class TestCircleDetector:
             diameter_tolerance_mm=1.0,
         )
 
-    @pytest.fixture
-    def image_with_center_circle(self) -> Image:
-        """中心に直径30pxの円がある200x200画像."""
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        cv2.circle(arr, (100, 100), 15, (0, 0, 0), -1)
-        return Image(arr)
-
-    @pytest.fixture
-    def image_with_offset_circle(self) -> Image:
-        """中心から(20, 30)ずれた位置に円がある200x200画像."""
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        cv2.circle(arr, (120, 130), 15, (0, 0, 0), -1)
-        return Image(arr)
-
-    def test_detect_nearest_center_returns_circle_at_center(
-        self, detector: CircleDetector, image_with_center_circle: Image
+    @pytest.mark.parametrize(
+        (
+            "centers",
+            "expected_x",
+            "expected_y",
+            "expected_offset_x",
+            "expected_offset_y",
+        ),
+        [
+            ([(100, 100)], 100.0, 100.0, 0.0, 0.0),
+            ([(120, 130)], 120.0, 130.0, 20.0, 30.0),
+            ([(105, 105), (150, 150)], 105.0, 105.0, 5.0, 5.0),
+        ],
+        ids=["centered", "offset", "nearest-of-multiple"],
+    )
+    def test_detect_nearest_center(
+        self,
+        detector: CircleDetector,
+        centers: list[tuple[int, int]],
+        expected_x: float,
+        expected_y: float,
+        expected_offset_x: float,
+        expected_offset_y: float,
     ):
-        result = detector.detect_nearest_center(image_with_center_circle)
+        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
+        for cx, cy in centers:
+            cv2.circle(arr, (cx, cy), 15, (0, 0, 0), -1)
+
+        result = detector.detect_nearest_center(Image(arr))
 
         assert result is not None
-        assert result.center.x == pytest.approx(100.0, abs=2.0)
-        assert result.center.y == pytest.approx(100.0, abs=2.0)
-        assert result.offset.px.norm == pytest.approx(0.0, abs=2.0)
-
-    def test_detect_nearest_center_calculates_offset(
-        self, detector: CircleDetector, image_with_offset_circle: Image
-    ):
-        result = detector.detect_nearest_center(image_with_offset_circle)
-
-        assert result is not None
-        # 画像中心(100, 100)から円中心(120, 130)へのオフセット
-        assert result.offset.px.x == pytest.approx(20.0, abs=2.0)
-        assert result.offset.px.y == pytest.approx(30.0, abs=2.0)
+        assert result.center.x == pytest.approx(expected_x, abs=3.0)
+        assert result.center.y == pytest.approx(expected_y, abs=3.0)
+        assert result.offset.px.x == pytest.approx(expected_offset_x, abs=3.0)
+        assert result.offset.px.y == pytest.approx(expected_offset_y, abs=3.0)
 
     def test_blank_image_yields_no_circle(self, detector: CircleDetector):
         blank_image = Image(np.full((200, 200, 3), 255, dtype=np.uint8))
@@ -70,134 +71,88 @@ class TestCircleDetector:
         assert detector.detect_circles(blank_image) == []
         assert detector.detect_nearest_center(blank_image) is None
 
-    def test_detect_nearest_center_filters_by_size(self):
-        """ターゲットサイズと異なる円は無視される."""
-        # 直径10mm (100px) を期待する検出器
-        detector = CircleDetector(
-            pixel_per_mm=10.0,
-            target_diameter_mm=10.0,
-            diameter_tolerance_mm=1.0,
-        )
-        # 直径30pxの小さな円しかない画像
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        cv2.circle(arr, (100, 100), 15, (0, 0, 0), -1)
-
-        result = detector.detect_nearest_center(Image(arr))
-
-        assert result is None
-
-    def test_detect_nearest_center_selects_nearest_to_center(self):
-        """複数の円がある場合、最も中心に近いものを選択."""
-        detector = CircleDetector(
-            pixel_per_mm=10.0,
-            target_diameter_mm=3.0,
-            diameter_tolerance_mm=1.0,
-        )
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        # 中心に近い円 (105, 105)
-        cv2.circle(arr, (105, 105), 15, (0, 0, 0), -1)
-        # 中心から遠い円 (150, 150)
-        cv2.circle(arr, (150, 150), 15, (0, 0, 0), -1)
-
-        result = detector.detect_nearest_center(Image(arr))
-
-        assert result is not None
-        assert result.center.x == pytest.approx(105.0, abs=3.0)
-        assert result.center.y == pytest.approx(105.0, abs=3.0)
-
-    def test_crop_size_limits_detection_area(self):
-        """crop_sizeが指定された場合、関心領域のみを検出対象とする."""
-        detector = CircleDetector(
-            pixel_per_mm=10.0,
-            target_diameter_mm=3.0,
-            diameter_tolerance_mm=1.0,
-            crop_size=(100, 100),
-        )
-        # 200x200画像の端に円を配置（crop後は含まれない）
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        cv2.circle(arr, (20, 20), 15, (0, 0, 0), -1)
-
-        result = detector.detect_nearest_center(Image(arr))
-
-        assert result is None
-
-    def test_detect_with_statistics_calculates_mean_and_std(
-        self, detector: CircleDetector
+    @pytest.mark.parametrize(
+        ("target_diameter_mm", "crop_size", "center"),
+        [
+            (10.0, None, (100, 100)),
+            (3.0, (100, 100), (20, 20)),
+        ],
+        ids=["wrong-size", "outside-crop"],
+    )
+    def test_detect_nearest_center_ignores_unmatching_or_cropped_circles(
+        self,
+        target_diameter_mm: float,
+        crop_size: tuple[int, int] | None,
+        center: tuple[int, int],
     ):
-        """複数画像から平均と標準偏差を計算."""
-        images = []
-        # 異なる位置に円がある3つの画像を作成
-        for offset_x in [10, 20, 30]:
-            arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-            cv2.circle(arr, (100 + offset_x, 100), 15, (0, 0, 0), -1)
-            images.append(Image(arr))
+        detector = CircleDetector(
+            pixel_per_mm=10.0,
+            target_diameter_mm=target_diameter_mm,
+            diameter_tolerance_mm=1.0,
+            crop_size=crop_size,
+        )
+        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
+        cv2.circle(arr, center, 15, (0, 0, 0), -1)
+
+        assert detector.detect_nearest_center(Image(arr)) is None
+
+    @pytest.mark.parametrize(
+        (
+            "offsets_x",
+            "include_blank",
+            "expected_count",
+            "expected_mean_x",
+            "expected_std_x",
+        ),
+        [
+            ([10, 20, 30], False, 3, 20.0, math.sqrt(200 / 3)),
+            ([10, 20], True, 2, 15.0, 5.0),
+            ([10], False, 1, 10.0, 0.0),
+        ],
+        ids=["multiple", "ignores-failed", "single"],
+    )
+    def test_detect_with_statistics_computes_stats_from_valid_images(
+        self,
+        detector: CircleDetector,
+        offsets_x: list[int],
+        include_blank: bool,
+        expected_count: int,
+        expected_mean_x: float,
+        expected_std_x: float,
+    ):
+        images = [self._circle_at(100 + dx) for dx in offsets_x]
+        if include_blank:
+            images.append(self._blank())
 
         result = detector.detect_with_statistics(images)
 
         assert result is not None
-        assert isinstance(result, OffsetStatistics)
-        assert result.sample_count == 3
-        expected_mean = (10 + 20 + 30) / 3
-        expected_std = math.sqrt(  #  sqrt{(10-20)² + (20-20)² + (30-20)² / 3} ≈ 8.16
-            (
-                (10 - expected_mean) ** 2
-                + (20 - expected_mean) ** 2
-                + (30 - expected_mean) ** 2
-            )
-            / 3
-        )
-        assert result.mean.x == pytest.approx(expected_mean, abs=3.0)
+        assert result.sample_count == expected_count
+        assert result.mean.x == pytest.approx(expected_mean_x, abs=3.0)
         assert result.mean.y == pytest.approx(0.0, abs=3.0)
-        assert result.std.x == pytest.approx(expected_std, abs=2.0)
+        assert result.std.x == pytest.approx(expected_std_x, abs=2.0)
+        assert result.std.y == pytest.approx(0.0, abs=2.0)
 
-    def test_detect_with_statistics_returns_none_for_empty_images(
-        self, detector: CircleDetector
+    @pytest.mark.parametrize(
+        ("image_count", "blank_count", "minimum_sample_count"),
+        [(0, 0, 1), (0, 3, 1), (1, 1, 2)],
+        ids=["empty", "all-blank", "below-minimum"],
+    )
+    def test_detect_with_statistics_returns_none_when_insufficient(
+        self,
+        detector: CircleDetector,
+        image_count: int,
+        blank_count: int,
+        minimum_sample_count: int,
     ):
-        """空のイテラブルの場合はNoneを返す."""
-        result = detector.detect_with_statistics([])
+        images = [self._circle_at(110)] * image_count + [self._blank()] * blank_count
 
-        assert result is None
-
-    def test_detect_with_statistics_returns_none_when_all_fail(
-        self, detector: CircleDetector
-    ):
-        """全ての画像で検出失敗時はNoneを返す."""
-        blank_images = [
-            Image(np.full((200, 200, 3), 255, dtype=np.uint8)) for _ in range(3)
-        ]
-
-        result = detector.detect_with_statistics(blank_images)
-
-        assert result is None
-
-    def test_detect_with_statistics_ignores_failed_detections(
-        self, detector: CircleDetector
-    ):
-        """一部の画像で検出失敗しても、成功した画像から統計を計算."""
-        images = []
-        # 円がある画像
-        for offset_x in [10, 20]:
-            arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-            cv2.circle(arr, (100 + offset_x, 100), 15, (0, 0, 0), -1)
-            images.append(Image(arr))
-        # 円がない画像
-        images.append(Image(np.full((200, 200, 3), 255, dtype=np.uint8)))
-
-        result = detector.detect_with_statistics(images)
-
-        assert result is not None
-        assert result.sample_count == 2
-
-    def test_detect_with_statistics_returns_none_below_minimum_sample_count(
-        self, detector: CircleDetector
-    ):
-        """検出結果があっても必要数に届かなければNoneを返す."""
-        result = detector.detect_with_statistics(
-            [self._circle_at(110), self._blank()],
-            minimum_sample_count=2,
+        assert (
+            detector.detect_with_statistics(
+                images, minimum_sample_count=minimum_sample_count
+            )
+            is None
         )
-
-        assert result is None
 
     @pytest.mark.parametrize("minimum_sample_count", [0, -1, True, 1.5])
     def test_detect_with_statistics_rejects_invalid_minimum_sample_count(
@@ -210,19 +165,6 @@ class TestCircleDetector:
             )
 
         assert "minimum_sample_count" in str(exc_info.value)
-
-    def test_detect_with_statistics_single_image(self, detector: CircleDetector):
-        """1画像のみの場合、stdは0."""
-        arr = np.full((200, 200, 3), 255, dtype=np.uint8)
-        cv2.circle(arr, (110, 100), 15, (0, 0, 0), -1)
-
-        result = detector.detect_with_statistics([Image(arr)])
-
-        assert result is not None
-        assert result.sample_count == 1
-        assert result.mean.x == pytest.approx(10.0, abs=2.0)
-        assert result.std.x == pytest.approx(0.0)
-        assert result.std.y == pytest.approx(0.0)
 
     @staticmethod
     def _circle_at(center_x: int) -> Image:

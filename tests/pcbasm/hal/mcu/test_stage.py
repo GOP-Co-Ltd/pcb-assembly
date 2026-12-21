@@ -197,7 +197,7 @@ class TestMoveTo:
 
         assert not mover.is_alive()
         assert len(failures) == 1
-        assert isinstance(failures[0], MotionError)
+        assert type(failures[0]) is MotionError
         wait_until(
             lambda: stage.status().state is MotionState.SHUTDOWN, what="shutdown"
         )
@@ -892,51 +892,35 @@ class TestFreeTareZone:
             stage.suspend_auto_tare(False)
             wait_until(lambda: stage.status().load == 0.0, what="自動のタール")
 
-    def test_does_not_take_in_a_board_outside_the_zone(
-        self, mcu: WireMcu, settings: McuMotionSettings
+    @pytest.mark.parametrize(
+        ("zone", "scenario"),
+        [
+            (2.0, "outside-zone"),
+            (2.0, "unhomed"),
+            (10.0, "contact-hold"),
+            (0.0, "zone-disabled"),
+        ],
+    )
+    def test_does_not_take_in_load_outside_free_tare_conditions(
+        self, mcu: WireMcu, settings: McuMotionSettings, zone: float, scenario: str
     ):
-        with _free_zone_stage(settings, 2.0) as stage:
-            _tared(stage)
-            stage.home(["z"])
-            stage.move_to(z=-5.0)
-
-            mcu.control("load", counts=_BOARD)
-            _stays_for(3.5)
-
-            assert stage.status().load == 30.0
-
-    def test_does_not_take_in_a_board_while_z_is_not_homed(
-        self, mcu: WireMcu, settings: McuMotionSettings
-    ):
-        with _free_zone_stage(settings, 2.0) as stage:
-            _tared(stage)
-
-            mcu.control("load", counts=_BOARD)
-            _stays_for(3.5)
-
-            assert stage.status().load == 30.0
-
-    def test_does_not_take_in_the_load_of_a_contact_hold(
-        self, mcu: WireMcu, settings: McuMotionSettings
-    ):
-        # 範囲を Z の全域にして、接触した位置がどこでも範囲の中にする
-        with _free_zone_stage(settings, 10.0) as stage:
-            _press_with_the_stick(mcu, stage)
+        with _free_zone_stage(settings, zone) as stage:
+            if scenario == "contact-hold":
+                _press_with_the_stick(mcu, stage)
+                expected_load = 60.0
+            else:
+                _tared(stage)
+                if scenario != "unhomed":
+                    stage.home(["z"])
+                if scenario == "outside-zone":
+                    stage.move_to(z=-5.0)
+                mcu.control("load", counts=_BOARD)
+                expected_load = 30.0
 
             _stays_for(3.5)
 
-            assert stage.status().load == 60.0
-            assert stage.status().contact
-
-    def test_zero_turns_it_off(self, mcu: WireMcu, settings: McuMotionSettings):
-        with _free_zone_stage(settings, 0.0) as stage:
-            _tared(stage)
-            stage.home(["z"])
-
-            mcu.control("load", counts=_BOARD)
-            _stays_for(3.5)
-
-            assert stage.status().load == 30.0
+            assert stage.status().load == expected_load
+            assert stage.status().contact is (scenario == "contact-hold")
 
 
 class TestIdleTimeoutWhileHolding:
