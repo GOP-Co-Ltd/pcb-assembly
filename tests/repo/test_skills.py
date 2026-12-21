@@ -1,8 +1,8 @@
-"""各 skill は ``.claude/skills/<name>/`` に実体を置き、symlink で他所を参照しない."""
+"""各 skill は ``.agents/skills/<name>/`` に実体を置き、symlink で他所を参照しない."""
 
 from pcbasm.paths import PROJECT_ROOT
 
-SKILLS = PROJECT_ROOT / ".claude" / "skills"
+SKILLS = PROJECT_ROOT / ".agents" / "skills"
 
 
 class TestSkills:

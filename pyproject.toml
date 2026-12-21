@@ -88,6 +88,7 @@ exclude = [
   "**/__pycache__",
   "**/.venv",
   "./klipper",
+  ".agents/worktrees",
   ".claude/worktrees",
   # upstream の Klipper（submodule）と、ビルドで書き出した Klipper
   "src/firmware/pnp-motion/klipper",
@@ -95,7 +96,7 @@ exclude = [
   # 実機の試験ツールは klippy-env と submodule の klippy の部品（型のない Python）で動く
   "src/firmware/pnp-motion/tools",
   # 外部から vendoring した skill は upstream と同一に保つため型検査しない。
-  ".claude/skills/yomiyasu"
+  ".agents/skills/yomiyasu"
 ]
 reportMissingTypeStubs = false
 reportImplicitOverride = true
