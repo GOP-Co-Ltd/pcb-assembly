@@ -112,6 +112,7 @@ def _purge(
 ) -> _Purged:
     """FakeCamera に ``frames`` を順に返させてパージ確認を通す."""
     klipper = FakeKlipper()
+    klipper.set_load_cell_surface(z=-1.0)
     session = paste_session(FakeCamera(frames), klipper)
     error: ValueError | None = None
     with session.make_applicator() as applicator:

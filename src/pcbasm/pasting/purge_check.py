@@ -216,6 +216,13 @@ def _clean(
     hooks.progress("ノズルクリーニング")
     hooks.checkpoint()
     applicator.prime()
-    clean_nozzle(session.klipper, applicator, nozzle_clean, log=hooks.log)
+    clean_nozzle(
+        session.klipper,
+        session.stage,
+        applicator,
+        nozzle_clean,
+        checkpoint=hooks.checkpoint,
+        log=hooks.log,
+    )
     applicator.retract()
     return "クリーニングとパージのやり直し"

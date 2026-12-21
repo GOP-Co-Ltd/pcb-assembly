@@ -1,6 +1,6 @@
 """ノズルクリーニングのテストジョブ（塗布ジョブと同じクリーニングを 1 回だけ行う）.
 
-押し込み量とこすり幅は結果を見て追い込む値なので、塗布を 1 枚通さずに効き具合を確かめるために使う。
+接触荷重とこすり幅は結果を見て追い込む値なので、塗布を 1 枚通さずに効き具合を確かめるために使う。
 """
 
 from __future__ import annotations
@@ -53,6 +53,8 @@ def _run_nozzle_clean_test(ctx: JobContext) -> JobResult:
     ctx.progress("クリーニング")
     with build_applicator(klipper, stage, solder) as applicator:
         applicator.prime()
-        clean_nozzle(klipper, applicator, plan, log=ctx.log)
+        clean_nozzle(
+            klipper, stage, applicator, plan, checkpoint=ctx.checkpoint, log=ctx.log
+        )
         applicator.retract()
     return JobResult(summary="クリーニングを 1 回行いました")

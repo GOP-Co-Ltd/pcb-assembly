@@ -26,12 +26,12 @@ def partial_nozzle_cap(config_dir: Path) -> Path:
 def partial_nozzle_clean(config_dir: Path) -> Path:
     """`[solder.nozzle.clean]` に動作値だけを書いた machine.toml を用意する.
 
-    設定画面から押し込み量だけ保存すると座標の無いテーブルができる。これは未教示の正常な
+    設定画面から接触荷重だけ保存すると座標の無いテーブルができる。これは未教示の正常な
     途中状態で、`NozzleClean.position` は None になる（既定値で埋めると原点へ移動する事故になる）。
     """
     path = config_dir / "machine.toml"
     with path.open("a", encoding="utf-8") as machine_toml:
-        machine_toml.write("\n[solder.nozzle.clean]\npress_depth = 0.4\n")
+        machine_toml.write("\n[solder.nozzle.clean]\ncontact_force_g = 12.0\n")
     return path
 
 

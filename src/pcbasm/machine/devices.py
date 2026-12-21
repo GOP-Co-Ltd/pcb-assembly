@@ -520,6 +520,8 @@ def open_devices(
         audio: 通知音のプレイヤー（None は ALSA で鳴らす。テストは FakeAudioPlayer を渡す）
     """
     klipper = FakeKlipper(FAKE_MACHINE_PRINTER_CONFIG) if fake else None
+    if klipper is not None:
+        klipper.set_load_cell_surface(-3.0)
     camera: Callable[[], Camera] | None = None
     if camera_image is not None:
         camera = functools.partial(_still, camera_image)

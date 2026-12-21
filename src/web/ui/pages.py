@@ -547,8 +547,11 @@ def _nozzle_cap_context(
     return {
         "nozzle_cap": state.nozzle_cap,
         "nozzle_clean": state.nozzle_clean,
+        "nozzle_cap_fields": settings.select(
+            "solder.nozzle.cap.press_force_g",
+        ),
         "nozzle_clean_fields": settings.select(
-            "solder.nozzle.clean.press_depth",
+            "solder.nozzle.clean.contact_force_g",
             "solder.nozzle.clean.purge_ul",
             "solder.nozzle.clean.stroke",
             "solder.nozzle.clean.passes",

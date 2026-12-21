@@ -138,6 +138,7 @@ def machine() -> MachineConfig:
 def klipper() -> FakeKlipper:
     klipper = FakeKlipper()
     klipper.set_status("probe", "last_z_result", SURFACE_Z)
+    klipper.set_load_cell_surface(-3.0)
     return klipper
 
 
@@ -318,7 +319,7 @@ class TestNozzleClean:
 
         with build_applicator(klipper, stage, machine.require_solder()) as applicator:
             applicator.prime()
-            clean_nozzle(klipper, applicator, plan)
+            clean_nozzle(klipper, stage, applicator, plan)
             applicator.retract()
 
         assert_transcript(klipper.sent, PROCEDURES / "nozzle_clean.gcode")

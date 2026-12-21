@@ -30,7 +30,9 @@ from web.api.machine_config import MachineConfigFile
 @pytest.fixture
 def machine_klipper() -> FakeKlipper:
     """Golden を採る 1 台の fake 機体（ジョブも route も ``Devices`` を通してこれへ送る）."""
-    return FakeKlipper()
+    klipper = FakeKlipper()
+    klipper.set_load_cell_surface(-3.0)
+    return klipper
 
 
 @pytest.fixture

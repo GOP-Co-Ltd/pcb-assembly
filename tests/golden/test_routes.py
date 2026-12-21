@@ -83,6 +83,7 @@ MACHINE_COMMANDS = [
     ("focus_z", {"type": "focus_z"}),
     ("gcode", {"type": "gcode", "gcode": "G1 X110 F600"}),
     ("move_to_cap", {"type": "move_to_cap"}),
+    ("tare", {"type": "tare"}),
 ]
 
 
@@ -126,32 +127,38 @@ class TestMachineControl:
 
 
 class TestNozzleMaintenance:
-    """ノズルキャップとクリーニング位置の記録."""
+    """ノズルキャップとクリーニング位置の荷重ベース自動計測・記録."""
 
     @pytest.mark.parametrize(
-        ("path", "table"),
+        ("path", "table", "expected_z", "golden_name"),
         [
-            ("/api/pasting/nozzle/cap/record", "cap"),
-            ("/api/pasting/nozzle/clean/record", "clean"),
+            ("/api/pasting/nozzle/cap/record", "cap", -3.5, "nozzle_cap_record"),
+            ("/api/pasting/nozzle/clean/record", "clean", -3.1, "nozzle_clean_record"),
         ],
     )
-    def test_record_sends_nothing(
+    def test_record_probes_force_and_returns_to_start_z(
         self,
         client: TestClient,
         homed_klipper: FakeKlipper,
         job_backend: Backend,
         path: str,
         table: str,
+        expected_z: float,
+        golden_name: str,
     ):
-        """記録は現在位置を読むだけで、何も送らない."""
+        """現在 XY で目標荷重まで段階下降して Z を記録し、元の高さへ戻す."""
+        homed_klipper.set_status(
+            "gcode_move", "gcode_position", [100.0, 80.0, -2.5, 0.0]
+        )
+
         response = client.post(path)
 
         assert response.status_code == 200, response.text
         position = getattr(
             job_backend.machine_config.machine().require_solder().nozzle, table
         ).position
-        assert (position.x, position.y, position.z) == tuple(START_POSITION[:3])
-        assert homed_klipper.sent == ()
+        assert (position.x, position.y, position.z) == (100.0, 80.0, expected_z)
+        assert_transcript(homed_klipper.sent, ROUTES / f"{golden_name}.gcode")
 
 
 class TestEmergencyStop:

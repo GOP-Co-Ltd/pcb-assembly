@@ -159,5 +159,10 @@ class GCode:
         """モーターを脱力するコマンドを生成する."""
         return cls("M84")
 
+    @classmethod
+    def load_cell_tare(cls) -> Self:
+        """Klipper のロードセルを風袋引き（0 g リセット）するコマンドを生成する."""
+        return cls("LOAD_CELL_TARE")
+
 
 type GCodeLike = str | Iterable[str] | GCode

@@ -11,6 +11,7 @@ from .camera import Camera, CameraInfo, Resolution, create_camera, get_camera_in
 from .framehub import FrameHub, FrameSource
 from .gamepad import EvdevGamepad, Gamepad, GamepadError, GamepadState, open_gamepad
 from .klipper import KlipperClient, KlipperError, MoonrakerKlipper, open_klipper
+from .load_cell_probe import KlipperLoadCell, LoadCellReading
 from .manual_stepper import ManualStepper
 from .motion import (
     HOMING_ORDER,
@@ -71,6 +72,9 @@ __all__ = [
     "KlipperError",
     "MoonrakerKlipper",
     "open_klipper",
+    # load_cell_probe
+    "KlipperLoadCell",
+    "LoadCellReading",
     # manual_stepper
     "ManualStepper",
     # motion

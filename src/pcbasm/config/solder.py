@@ -135,10 +135,11 @@ class NozzleOffsetConfig:
 
 @attrs.frozen
 class NozzleCapConfig:
-    """ノズルキャップ位置（[solder.nozzle.cap]）.
+    """ノズルキャップ位置と押し込み荷重（[solder.nozzle.cap]）.
 
     Attributes:
         position: キャップ位置（マシン座標 [mm]）。未教示なら None で、駐機は PRESENT へ落ちる
+        press_force_g: キャップ位置を記録するときの目標押し込み荷重 [g]
     """
 
     position: Point3d | None = attrs.field(
@@ -147,30 +148,33 @@ class NozzleCapConfig:
             label="キャップ位置", unit="mm", group=_POSITIONS, order=110, set=XYZ
         ),
     )
+    press_force_g: float = attrs.field(
+        default=50.0,
+        validator=_positive,
+        metadata=setting(
+            label="キャップ押し込み荷重",
+            unit="g",
+            group=_POSITIONS,
+            order=112,
+        ),
+    )
 
 
 @attrs.frozen
 class NozzleCleanConfig:
     """ノズルクリーニング位置と動作（[solder.nozzle.clean]。マシン座標 [mm]）.
 
-    クリーニング時は ``position`` の XY へ移動し、その場で ``purge_ul`` だけ押し出してから
-    十字に往復してノズル先端をシリコンクリーナーへこすりつける。塗布ジョブがこれを
-    行うのは、初回パージを撮って塗布を検出できなかったときだけ。
-
-    ``position.z`` はクリーニング面（シリコン表面）の高さで、ノズル先端が面に触れる位置を
-    教示して記録する。実際にこする高さは面から ``press_depth`` だけ押し込んだ位置。
-    面と押し込み量を分けてあるので、シリコンが摩耗したら ``press_depth`` だけ増やせばよい。
+    クリーニング時は ``position`` の XY の上空へ移動し、毎回ロードセルで ``contact_force_g`` に
+    達する接触 Z を計測してから、その場で ``purge_ul`` だけ押し出して十字に往復し、
+    ノズル先端をシリコンクリーナーへこすりつける。塗布ジョブがこれを行うのは、初回パージを
+    撮って塗布を検出できなかったときだけ。
 
     座標は既定値を持たない。原点を既定にすると、そこをクリーニング位置として移動してしまう。
     設定画面から動作値だけを保存した節は、未教示（``position`` が None）として読む。
 
-    ``press_depth`` の上限はここで検証しない。妥当性は押し込んだ高さが可動域に入るかでしか
-    決まらず、それは printer.cfg 依存なので
-    :func:`~pcbasm.pasting.nozzle_clean.plan_nozzle_clean` が判定する。
-
     Attributes:
-        position: クリーニング面の位置。未教示なら None で、塗布ジョブはこすらない
-        press_depth: 面からの押し込み量。0 で押し込まない
+        position: クリーニング位置（記録時の接触位置）。未教示なら None で、塗布ジョブはこすらない
+        contact_force_g: 接触位置を検出する目標荷重 [g]
         purge_ul: こすり前にその場で押し出す量 [uL]。0 でパージしない
         stroke: 十字往復の片振幅。0 でこすらない
         passes: 十字往復の反復回数。0 でこすらない
@@ -180,19 +184,17 @@ class NozzleCleanConfig:
     position: Point3d | None = attrs.field(
         default=None,
         metadata=setting(
-            label="クリーニング位置（Zは面の高さ）",
+            label="クリーニング位置",
             unit="mm",
             group=_POSITIONS,
             order=111,
             set=XYZ,
         ),
     )
-    press_depth: float = attrs.field(
-        default=0.5,
-        validator=_non_negative,
-        metadata=setting(
-            label="押し込み量", unit="mm", group=_CLEAN, order=120, minimum=0.0
-        ),
+    contact_force_g: float = attrs.field(
+        default=10.0,
+        validator=_positive,
+        metadata=setting(label="接触荷重", unit="g", group=_CLEAN, order=120),
     )
     purge_ul: float = attrs.field(
         default=0.2,

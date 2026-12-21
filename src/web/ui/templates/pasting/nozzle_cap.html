@@ -12,13 +12,25 @@
   </p>
   <p>
     Y を手前にした位置で記録すれば、駐機と基板取り出しを両立できる。
+    記録時はロードセルで設定した押し込み荷重 [g] に達する Z を自動で計測して保存し、計測後は元の高さへ戻る。
   </p>
   <h4>記録手順</h4>
   <ol>
     <li>全軸をホーミングする（未ホーミングでは記録できない）</li>
-    <li>マシン操作パネルのジョグでノズルをキャップ位置へ合わせる</li>
-    <li>「現在位置を記録」を押す（machine.toml の [solder.nozzle.cap] に保存される）</li>
+    <li>マシン操作パネルのジョグでノズルをキャップの真上（数 mm 上空）へ合わせる</li>
+    <li>下の「キャップ押し込み荷重」[g] を確認・設定する</li>
+    <li>「荷重で計測して記録」を押す（指定グラムに達する Z を計測し、machine.toml の [solder.nozzle.cap] に保存される）</li>
   </ol>
+  {% if nozzle_cap_fields %}
+  <form class="paste-auto-thresholds" data-testid="nozzle-cap-settings" data-requires-control
+        data-machine-settings data-endpoint="/api/machine_config">
+    {% for field in nozzle_cap_fields %}
+    <label for="nc-{{ field.key }}">{{ field.label }}
+      {{ forms.setting_input(field, "nc", testid="nozzle-cap") }}
+    </label>
+    {% endfor %}
+  </form>
+  {% endif %}
   <h4>記録位置</h4>
   <div id="nc-current" data-testid="nozzle-cap-current">
     {%- if nozzle_cap is not none -%}
@@ -28,7 +40,7 @@
     {%- endif -%}
   </div>
   <button id="nc-record" data-testid="nozzle-cap-record"
-          data-requires-control>現在位置を記録</button>
+          data-requires-control>荷重で計測して記録</button>
 </section>
 <section class="status-card nozzle-position-card">
   <h3>ノズルクリーニング</h3>
@@ -36,22 +48,18 @@
     はんだ塗布は初回パージを塗布前後で撮る。ペーストが写らなかったとき（ノズル詰まりの疑い）だけ、次を 1 回行う。
   </p>
   <ul>
-    <li>位置を記録済み: ここで記録した位置で少量パージし、十字に往復してノズル先端をシリコンクリーナーへこすりつける。その後パージをやり直す</li>
+    <li>位置を記録済み: 記録した位置の上空へ移動し、毎回ロードセルで接触荷重（既定 10 g）の位置を計測してから少量パージし、十字に往復してノズル先端をシリコンクリーナーへこすりつける。その後パージをやり直す</li>
     <li>未記録: こすらず、パージのやり直しだけを行う</li>
   </ul>
   <p>
     やり直しても写らなければ、塗布へ進まずジョブは失敗する。
     初回パージ量が 0（無効）の機体では確かめる機会が無いので、クリーニングも行わない。
   </p>
-  <p>
-    記録するのはクリーナー面の高さで、押し込みは下の「押し込み量」ぶん
-    実行時に差し引く。シリコンが摩耗したら押し込み量だけ増やせばよい。
-  </p>
   <h4>記録手順</h4>
   <ol>
     <li>全軸をホーミングする（未ホーミングでは記録できない）</li>
-    <li>マシン操作パネルのジョグでノズル先端をクリーナー面へ<strong>触れるだけ</strong>当てる（押し込まない）</li>
-    <li>「現在位置を記録」を押す（machine.toml の [solder.nozzle.clean] に保存される）</li>
+    <li>マシン操作パネルのジョグでノズルをクリーナーの真上（数 mm 上空）へ合わせる</li>
+    <li>「荷重で計測して記録」を押す（接触荷重に達する Z を計測し、machine.toml の [solder.nozzle.clean] に保存される）</li>
   </ol>
   <h4>記録位置</h4>
   <div id="ncl-current" data-testid="nozzle-clean-current">
@@ -62,12 +70,12 @@
     {%- endif -%}
   </div>
   <button id="ncl-record" data-testid="nozzle-clean-record"
-          data-requires-control>現在位置を記録</button>
+          data-requires-control>荷重で計測して記録</button>
   <h4>テスト実行</h4>
   <p>
     記録した位置と下の動作設定で、はんだ塗布と同じクリーニングを 1 回だけ行うジョブを実行する
-    （接近 → パージ → 十字往復 → 退避）。未ホーミングなら先にホーミングし、終了時はほかのジョブと同じくキャップへ駐機して脱力する。
-    押し込み量とこすり幅は結果を見て追い込む値なので、塗布を 1 枚通さずに
+    （上空へ接近 → 接触荷重で Z 計測 → パージ → 十字往復 → 退避）。未ホーミングなら先にホーミングし、終了時はほかのジョブと同じくキャップへ駐機して脱力する。
+    接触荷重とこすり幅は結果を見て追い込む値なので、塗布を 1 枚通さずに
     ここで効き具合を確かめられる。
   </p>
   <form class="job-form" data-job-name="nozzle_clean_test" data-requires-control>
@@ -78,7 +86,7 @@
   {% endwith %}
   {% if nozzle_clean_fields %}
   <h4>動作設定</h4>
-  {# 入力後は即保存する。押し込み量とこすり幅は結果を見ながら調整する値なので、記録と同じ画面に置く。 #}
+  {# 入力後は即保存する。接触荷重とこすり幅は結果を見ながら調整する値なので、記録と同じ画面に置く。 #}
   <form class="paste-auto-thresholds" data-testid="nozzle-clean-settings" data-requires-control
         data-machine-settings data-endpoint="/api/machine_config">
     {% for field in nozzle_clean_fields %}

@@ -72,7 +72,7 @@ class KlipperStatus(BaseModel):
     position_label: str | None = None
     homed_axes: str | None = None
     error: str | None = None
-    # ステージに掛かる荷重の表示用文字列（ロードセルのある新ファームの機体だけ。サーバーが組む）
+    # ステージに掛かる荷重の表示用文字列（ロードセルを持つ機体だけ。サーバーが組む）
     load_label: str | None = None
 
 
@@ -110,7 +110,7 @@ class MoveToCapCommand(BaseModel):
 
 
 class TareCommand(BaseModel):
-    """ロードセルの今の荷重を 0 にする（新ファームの機体だけ）."""
+    """ロードセルの今の荷重を 0 にする."""
 
     type: Literal["tare"]
 

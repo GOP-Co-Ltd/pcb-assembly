@@ -85,13 +85,34 @@ class TestMachineControlValidation:
         assert response.status_code == 400
 
 
-@pytest.mark.usefixtures("unreachable_klipper")
 class TestTareOnKlipper:
-    def test_tare_is_400_on_a_klipper_machine(self, client: TestClient):
+    def test_tare_sends_load_cell_tare_when_load_cell_probe_exists(
+        self, client: TestClient, mount_klipper: Callable[[FakeKlipper], None]
+    ):
+        klipper = FakeKlipper()
+        klipper.set_status("load_cell_probe", "force_g", 18.4)
+        mount_klipper(klipper)
+
+        response = client.post("/api/machine/command", json={"type": "tare"})
+
+        assert response.status_code == 200
+        assert klipper.sent_lines == ["LOAD_CELL_TARE", "M400"]
+        assert response.json()["load_label"] == "荷重 0.0 g"
+
+    def test_tare_is_400_without_load_cell_probe(
+        self, client: TestClient, mount_klipper: Callable[[FakeKlipper], None]
+    ):
+        config = {
+            section: values
+            for section, values in FAKE_PRINTER_CONFIG.items()
+            if section != "load_cell_probe"
+        }
+        mount_klipper(FakeKlipper(config))
+
         response = client.post("/api/machine/command", json={"type": "tare"})
 
         assert response.status_code == 400
-        assert "この機体では使えません" in response.json()["detail"]
+        assert "load_cell_probe" in response.json()["detail"]
 
 
 class TestKlipperErrors:
@@ -255,6 +276,43 @@ class TestKlipperStatus:
 
         assert data["position"] == {"x": 10.0, "y": 20.5, "z": -3.25}
         assert data["position_label"] == "X10.000 Y20.500 Z-3.250"
+
+    def test_reports_load_label_when_load_cell_probe_is_configured(
+        self, client: TestClient, mount_klipper: Callable[[FakeKlipper], None]
+    ):
+        klipper = FakeKlipper()
+        klipper.set_status("load_cell_probe", "force_g", 12.34)
+        mount_klipper(klipper)
+
+        data = client.get("/api/machine/status").json()
+
+        assert data["load_label"] == "荷重 12.3 g"
+
+    def test_reports_uncalibrated_load_label(
+        self, client: TestClient, mount_klipper: Callable[[FakeKlipper], None]
+    ):
+        klipper = FakeKlipper()
+        klipper.set_status("load_cell_probe", "is_calibrated", False)
+        klipper.set_status("load_cell_probe", "force_g", None)
+        mount_klipper(klipper)
+
+        data = client.get("/api/machine/status").json()
+
+        assert data["load_label"] == "ロードセル: 未校正"
+
+    def test_load_label_is_none_without_load_cell_probe(
+        self, client: TestClient, mount_klipper: Callable[[FakeKlipper], None]
+    ):
+        config = {
+            section: values
+            for section, values in FAKE_PRINTER_CONFIG.items()
+            if section != "load_cell_probe"
+        }
+        mount_klipper(FakeKlipper(config))
+
+        data = client.get("/api/machine/status").json()
+
+        assert data["load_label"] is None
 
 
 @pytest.mark.usefixtures("unreachable_klipper")

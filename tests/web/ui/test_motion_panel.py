@@ -73,9 +73,10 @@ class TestKlipperMachinePanel:
     def test_klipper_controls_are_shown(self, page: str, element_id: str):
         assert f'id="{element_id}"' in page
 
-    def test_load_row_and_tare_are_absent(self, page: str):
-        assert 'id="mc-load-row"' not in page
-        assert 'id="mc-tare"' not in page
+    def test_load_row_and_tare_wait_hidden_for_the_load_label(self, page: str):
+        # 荷重の行は backend が load_label を返したときだけ JS が出す（[load_cell_probe] のある機体向け）
+        assert re.search(r'<div id="mc-load-row"[^>]*\bhidden\b', page)
+        assert 'id="mc-tare"' in page
 
     def test_z_bar_puts_minus_on_top(self, page: str):
         assert _z_bar(page) == ["-10", "-1", "-0.1", "0.1", "1", "10"]
