@@ -1,12 +1,12 @@
 # PCB アセンブリ プロジェクトメモリ
 
-Claude Code とユーザーの対話で確立された規約・好みと、技術選定の判断を記録する。
+Gemini（Antigravity）とユーザーの対話で確立された規約・好みと、技術選定の判断を記録する。
 各ファイル先頭の frontmatter で description を確認し、関連タスクで参照する。
 
 ## 実機を動かす確認はユーザーが行う
 
-Claude は実機（カメラ、Klipper 接続のステージ・サーボ・エアポンプ、GPIO）を動かさない。
-実機での確認はユーザーが受け入れ試験（`docs/acceptance.md`）で行い、Claude は golden と fake を通すテストまでを担当する。
+Gemini は実機（カメラ、Klipper 接続のステージ・サーボ・エアポンプ、GPIO）を動かさない。
+実機での確認はユーザーが受け入れ試験（`docs/acceptance.md`）で行い、Gemini は golden と fake を通すテストまでを担当する。
 pytest は実機に触れない（`@mark_hardware` のテストは無く、テスト中の Klipper 接続は必ず失敗する）。
 
 ## フィードバック（規約・好み）
@@ -34,4 +34,4 @@ pytest は実機に触れない（`@mark_hardware` のテストは無く、テ�
     理由と、再検討する条件を必ず書く
 - frontmatter には `name`, `description`, `type: feedback` を必ず付ける
 - 重複・陳腐化したメモリは速やかに更新または削除する
-- ここに書いた規約と `.claude/settings.json` の設定が食い違ったら、どちらかを直す（記述と実態を乖離させたままにしない）
+- ここに書いた規約と `.agents/hooks.json` の設定が食い違ったら、どちらかを直す（記述と実態を乖離させたままにしない）

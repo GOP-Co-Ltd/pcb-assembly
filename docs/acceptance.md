@@ -26,7 +26,7 @@
 2. worktree でブランチに切り替え、依存をそろえる
 
     ```sh
-    cd ~/pcb-assembly/.claude/worktrees/<worktree>
+    cd ~/pcb-assembly/.agents/worktrees/<worktree>
     git switch <ブランチ>
     uv sync --locked --inexact  # worktree に .venv が無ければ make setup
     ```

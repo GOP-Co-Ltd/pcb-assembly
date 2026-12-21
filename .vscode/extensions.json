@@ -3,7 +3,6 @@
     "ms-python.python",
     "kevinrose.vsc-python-indent",
     "dannymcgee.klipper",
-    "tamasfe.even-better-toml",
-    "anthropic.claude-code"
+    "tamasfe.even-better-toml"
   ]
 }

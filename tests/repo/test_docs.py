@@ -19,7 +19,7 @@ _FIRMWARE = PROJECT_ROOT / "src" / "firmware" / "pnp-motion"
 DOCS = sorted(
     [
         PROJECT_ROOT / "README.md",
-        PROJECT_ROOT / "CLAUDE.md",
+        PROJECT_ROOT / "GEMINI.md",
         PROJECT_ROOT / "CONTRIBUTING.md",
         PROJECT_ROOT / "github-runner" / "README.md",
         *(PROJECT_ROOT / "data").glob("*/README.md"),

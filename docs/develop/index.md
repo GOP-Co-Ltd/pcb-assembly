@@ -116,8 +116,8 @@ WebSocket・MJPEG・ジョブ実行は `tests/e2e/conftest.py` の `live_ui` / `
 を使う。fixture が起動・停止を管理し、config とデータを一時ディレクトリへ隔離する。
 mDNS の検証はランダムなサービス型とループバックだけを使う。
 
-詳しい規約は [テスト戦略](../../.claude/skills/testing-strategy/SKILL.md) と
-[WebUI E2E](../../.claude/skills/webui-e2e/SKILL.md) を参照する。
+詳しい規約は [テスト戦略](../../.agents/skills/testing-strategy/SKILL.md) と
+[WebUI E2E](../../.agents/skills/webui-e2e/SKILL.md) を参照する。
 
 ## 文書を直す
 
@@ -155,5 +155,5 @@ frontend は backend が返した値を表示する。JS に設定の継承解�
 内部属性は原則 `_` prefix とし、既存の公開インターフェースを維持する。
 入力の検証は値オブジェクトの `validate() -> str | None` を基本にする。
 
-責務ごとの配置と機能からコードへの地図は [アーキテクチャ](architecture.md)、詳細は [CLAUDE.md](../../CLAUDE.md)
-と [リファクタリング規約](../../.claude/skills/refactor-conventions/SKILL.md) を参照する。
+責務ごとの配置と機能からコードへの地図は [アーキテクチャ](architecture.md)、詳細は [GEMINI.md](../../GEMINI.md)
+と [リファクタリング規約](../../.agents/skills/refactor-conventions/SKILL.md) を参照する。
