@@ -15,7 +15,7 @@ node_id 規約（フロントと共有する契約）:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from urllib.parse import quote
 
 import attrs
@@ -925,15 +925,20 @@ def patch_flow_calibration(
     )
 
 
+def _parse_point2d(raw: Sequence[float], label: str) -> Point2d:
+    """API 入力の ``[x, y]`` を Point2d へ正規化する（2 要素でなければ 400）."""
+    if len(raw) != 2:
+        raise HTTPException(
+            status_code=400, detail=f"{label}は [x, y] の 2 要素で指定してください"
+        )
+    return Point2d(raw[0], raw[1])
+
+
 def _flow_calibration_points(values: list[list[float]]) -> tuple[Point2d, ...]:
     """API 入力の ``[[x, y], ...]`` を Point2d の並びへ正規化する."""
-    for value in values:
-        if len(value) != 2:
-            raise HTTPException(
-                status_code=400,
-                detail="流量キャリブレーション位置は [x, y] の 2 要素で指定してください",
-            )
-    return tuple(Point2d(value[0], value[1]) for value in values)
+    return tuple(
+        _parse_point2d(value, "流量キャリブレーション位置") for value in values
+    )
 
 
 def _check_expected_pcb(expected_pcb: str, loaded: BoardSession) -> None:
@@ -949,11 +954,7 @@ def _initial_purge_point(value: list[float] | None) -> Point2d | None:
     """API 入力の ``[x, y]`` を Point2d へ正規化する（``None`` は指定解除）."""
     if value is None:
         return None
-    if len(value) != 2:
-        raise HTTPException(
-            status_code=400, detail="パージ位置は [x, y] の 2 要素で指定してください"
-        )
-    return Point2d(value[0], value[1])
+    return _parse_point2d(value, "パージ位置")
 
 
 @router.get("/export")
