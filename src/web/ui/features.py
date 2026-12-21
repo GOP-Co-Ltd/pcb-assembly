@@ -77,7 +77,7 @@ FEATURES: tuple[Feature, ...] = (
         "nozzle_clean_test",
         "pasting",
         "日常の塗布",
-        "pasting/job.html",
+        "pasting/nozzle_clean_test.html",
         capability="solder",
     ),
     Feature(

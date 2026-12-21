@@ -56,6 +56,7 @@ _GATED_TEMPLATES = {
     "pasting/paste_volume_calibration.html",
     "pasting/loading.html",
     "pasting/nozzle_cap.html",
+    "pasting/nozzle_clean_test.html",
     "pasting/paste_solder.html",
     "align/copper_detection.html",
     "align/reference_point_setup.html",

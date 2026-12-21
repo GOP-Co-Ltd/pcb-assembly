@@ -58,6 +58,7 @@ _MACHINE_TOML_DEPENDENT_URLS = frozenset(
         "/paste_solder",
         "/loading",
         "/nozzle_cap",
+        "/nozzle_clean_test",
         "/copper_detection",
     }
 )
@@ -753,8 +754,23 @@ class TestNozzleCapPage:
         assert 'data-testid="nozzle-clean-settings"' in response.text
         assert 'name="solder.nozzle.clean.contact_force_g"' in response.text
         assert "solder.nozzle.clean.press_depth" not in response.text
+        # 接触荷重の入力欄は記録ボタンより前に置き、計測前にすぐ確認・変更できるようにする
+        assert response.text.index('data-testid="nozzle-clean-settings"') < (
+            response.text.index('data-testid="nozzle-clean-record"')
+        )
         # 座標は記録ボタンの管轄なので手打ち欄を並べない
         assert "solder.nozzle.clean.position" not in response.text
+
+    def test_nozzle_clean_test_page_shows_contact_force_and_clean_settings(
+        self, client: TestClient
+    ):
+        """塗布タブのノズルクリーニングのテストページでも接触荷重などの動作設定を編集できる."""
+        response = client.get("/nozzle_clean_test")
+
+        assert response.status_code == 200
+        assert 'data-testid="nozzle-clean-settings"' in response.text
+        assert 'name="solder.nozzle.clean.contact_force_g"' in response.text
+        assert 'data-job-name="nozzle_clean_test"' in response.text
 
     @pytest.mark.parametrize(
         ("toml_section", "expected_label"),

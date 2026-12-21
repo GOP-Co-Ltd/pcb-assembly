@@ -70,7 +70,14 @@ MACHINES_PATH = "/machines"
 # 取得すると、壊れた設定ファイル 1 つで全画面が 503 になり、設定を直す画面すら開けない
 # （「壊れていても描けるページは描く」を frontend でも保つ）
 _MACHINE_SETTINGS_FEATURES = frozenset(
-    {"machine_config", "paste_solder", "loading", "copper_detection", "nozzle_cap"}
+    {
+        "machine_config",
+        "paste_solder",
+        "loading",
+        "copper_detection",
+        "nozzle_cap",
+        "nozzle_clean_test",
+    }
 )
 
 router = APIRouter()
@@ -535,6 +542,17 @@ def _copper_detection_context(
     }
 
 
+def _nozzle_clean_fields(settings: _MachineSettings) -> list[SettingsField]:
+    """ノズルクリーニングの動作設定項目（接触荷重・パージ量・こすり設定）."""
+    return settings.select(
+        "solder.nozzle.clean.contact_force_g",
+        "solder.nozzle.clean.purge_ul",
+        "solder.nozzle.clean.stroke",
+        "solder.nozzle.clean.passes",
+        "solder.nozzle.clean.wipe_speed",
+    )
+
+
 def _nozzle_cap_context(
     state: StateResponse, settings: _MachineSettings
 ) -> dict[str, Any]:
@@ -550,14 +568,15 @@ def _nozzle_cap_context(
         "nozzle_cap_fields": settings.select(
             "solder.nozzle.cap.press_force_g",
         ),
-        "nozzle_clean_fields": settings.select(
-            "solder.nozzle.clean.contact_force_g",
-            "solder.nozzle.clean.purge_ul",
-            "solder.nozzle.clean.stroke",
-            "solder.nozzle.clean.passes",
-            "solder.nozzle.clean.wipe_speed",
-        ),
+        "nozzle_clean_fields": _nozzle_clean_fields(settings),
     }
+
+
+def _nozzle_clean_test_context(
+    state: StateResponse, settings: _MachineSettings
+) -> dict[str, Any]:
+    """ノズルクリーニングのテストページ専用コンテキスト（動作設定の即保存フォーム）."""
+    return {"nozzle_clean_fields": _nozzle_clean_fields(settings)}
 
 
 # feature slug → ジョブページ専用コンテキスト（ジョブ定義依存）
@@ -575,6 +594,7 @@ _FEATURE_CONTEXT: dict[
     "paste_solder": _paste_workspace_context,
     "copper_detection": _copper_detection_context,
     "nozzle_cap": _nozzle_cap_context,
+    "nozzle_clean_test": _nozzle_clean_test_context,
 }
 
 
