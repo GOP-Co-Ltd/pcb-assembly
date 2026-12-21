@@ -15,7 +15,7 @@ from __future__ import annotations
 import subprocess
 import wave
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -104,7 +104,8 @@ class AudioPlayer(ABC):
 class AlsaAudioPlayer(AudioPlayer):
     """単一ワーカーで通知音を直列再生する ALSA プレイヤー."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, sound_paths: Mapping[Sound, Path] = _SOUND_PATHS) -> None:
+        self._sound_paths = dict(sound_paths)
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="audio-playback"
         )
@@ -143,10 +144,9 @@ class AlsaAudioPlayer(AudioPlayer):
         self._closed = True
         self._executor.shutdown(wait=True)
 
-    @staticmethod
-    def _play(sound: Sound, device: str, volume: float) -> None:
+    def _play(self, sound: Sound, device: str, volume: float) -> None:
         try:
-            wav_data = _wav_with_gain(_SOUND_PATHS[sound], volume)
+            wav_data = _wav_with_gain(self._sound_paths[sound], volume)
         except (OSError, ValueError, wave.Error) as exc:
             raise AudioPlaybackError(f"通知音を読み込めません: {exc}") from exc
 

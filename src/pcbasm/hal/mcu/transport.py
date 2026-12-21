@@ -274,33 +274,45 @@ class McuTransport:
         accept: Callable[[Message], bool],
     ) -> Message:
         waiter = _Waiter(response=response, oid=oid, accept=accept)
-        deadline = time.monotonic() + timeout
         with self._lock:
             self._raise_if_unusable(name)
             self._waiters.append(waiter)
             try:
-                block: _Outgoing | None = None
-                while True:
-                    # ack を待つあいだはブロックの送り直しに任せる（重ねて送ると MCU が 2 度実行する）
-                    if block is None or not self._is_pending(block):
-                        block = self._enqueue(content, urgent=False)
-                    retry_at = min(deadline, time.monotonic() + _QUERY_RETRY)
-                    while waiter.message is None and self._usable(name):
-                        remaining = retry_at - time.monotonic()
-                        if remaining <= 0:
-                            break
-                        self._changed.wait(remaining)
-                    if waiter.message is not None:
-                        return waiter.message
-                    self._raise_if_unusable(name)
-                    if time.monotonic() >= deadline:
-                        raise McuError(
-                            f"MCU から {response} の応答が {timeout} 秒来ない"
-                        )
+                return self._await_reply(waiter, name, content, response, timeout)
             finally:
                 self._waiters.remove(waiter)
 
     # 以下、self._lock を持って呼ぶ
+
+    def _await_reply(
+        self,
+        waiter: _Waiter,
+        name: str,
+        content: bytes,
+        response: str,
+        timeout: float,
+    ) -> Message:
+        deadline = time.monotonic() + timeout
+        block: _Outgoing | None = None
+        while True:
+            # ack を待つあいだはブロックの送り直しに任せる（重ねて送ると MCU が 2 度実行する）
+            if block is None or not self._is_pending(block):
+                block = self._enqueue(content, urgent=False)
+            self._wait_until_retry(
+                waiter, name, min(deadline, time.monotonic() + _QUERY_RETRY)
+            )
+            if waiter.message is not None:
+                return waiter.message
+            self._raise_if_unusable(name)
+            if time.monotonic() >= deadline:
+                raise McuError(f"MCU から {response} の応答が {timeout} 秒来ない")
+
+    def _wait_until_retry(self, waiter: _Waiter, name: str, retry_at: float) -> None:
+        while waiter.message is None and self._usable(name):
+            remaining = retry_at - time.monotonic()
+            if remaining <= 0:
+                break
+            self._changed.wait(remaining)
 
     def _usable(self, name: str) -> bool:
         if self._closed or self._broken:

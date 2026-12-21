@@ -158,10 +158,14 @@ class FakeKlipper(KlipperClient):
         位置・押出量・送信の記録・失敗の注入・静定待ちを共有し、送信ごとの指定が無いときの実効 timeout とジャーナルだけが違う。
         ``Devices`` が用途ごとに timeout を替えた接続（塗布の本体、jog、駐機など）を、1 台の機体として記録するのに使う。
         """
-        connection = copy.copy(self)
-        connection._timeout = timeout
-        connection._journal = journal
-        return connection
+        return copy.copy(self)._rebind(timeout=timeout, journal=journal)
+
+    def _rebind(
+        self, *, timeout: float | None, journal: GCodeJournal | None
+    ) -> FakeKlipper:
+        self._timeout = timeout
+        self._journal = journal
+        return self
 
     @property
     def sent(self) -> tuple[SentGCode, ...]:
