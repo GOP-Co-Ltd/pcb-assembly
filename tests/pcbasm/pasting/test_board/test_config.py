@@ -10,7 +10,9 @@ from pcbasm.pasting.test_board.config import (
     BoardConfig,
     BoardConfigError,
     BoardSpec,
+    CustomPadDraft,
     CustomPadShapeId,
+    CustomPadSpec,
     PatternSpec,
     PurgePadSpec,
     parse_board_document,
@@ -267,6 +269,58 @@ class TestBoardConfig:
 
         with pytest.raises(BoardConfigError):
             config.normalized()
+
+
+class TestCustomPadValidation:
+    """CustomPadDraft / CustomPadSpec の .validate() メソッド契約."""
+
+    @pytest.mark.parametrize(
+        ("pad", "valid"),
+        [
+            (CustomPadDraft(shape="circle", width_mm=0.8), True),
+            (CustomPadDraft(shape="circle", width_mm=0.0), False),
+            (
+                CustomPadDraft(
+                    shape="roundrect", width_mm=1.0, height_mm=0.5, corner_radius_mm=0.3
+                ),
+                False,
+            ),
+            (
+                CustomPadSpec(
+                    catalog_id=CUSTOM_A,
+                    name="Circle 0.8",
+                    shape="circle",
+                    width_mm=0.8,
+                    height_mm=0.8,
+                ),
+                True,
+            ),
+            (
+                CustomPadSpec(
+                    catalog_id=CUSTOM_A,
+                    name="   ",
+                    shape="circle",
+                    width_mm=0.8,
+                    height_mm=0.8,
+                ),
+                False,
+            ),
+            (
+                CustomPadSpec(
+                    catalog_id=CUSTOM_A,
+                    name="Mismatch",
+                    shape="circle",
+                    width_mm=0.8,
+                    height_mm=1.0,
+                ),
+                False,
+            ),
+        ],
+    )
+    def test_validate_checks_draft_and_spec_invariants(
+        self, pad: CustomPadDraft | CustomPadSpec, valid: bool
+    ):
+        assert (pad.validate() is None) is valid
 
 
 class TestBoardDocument:

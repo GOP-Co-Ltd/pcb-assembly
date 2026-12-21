@@ -132,7 +132,11 @@ class _MachineSettings:
             fields: `/api/machine_config` の項目（取得しないページでは空）
         """
         self._endpoint = endpoint
-        self.fields = tuple(fields)
+        self._fields = tuple(fields)
+
+    @property
+    def fields(self) -> tuple[SettingsField, ...]:
+        return self._fields
 
     def number(self, key: str) -> float:
         """実効値を数値として読む.
@@ -143,7 +147,7 @@ class _MachineSettings:
                 装置が誤動作する（canny 閾値 0 で銅箔をまったく検出できなくなる等）
         """
         value = next(
-            (field.resolved for field in self.fields if field.key == key), None
+            (field.resolved for field in self._fields if field.key == key), None
         )
         if isinstance(value, bool) or not isinstance(value, int | float):
             cause = LookupError(f"backend が {key} の現在値を解決できません: {value!r}")
@@ -152,7 +156,7 @@ class _MachineSettings:
 
     def select(self, *keys: str) -> list[SettingsField]:
         """``keys`` の項目をその順に返す（機能ページの即保存フォーム用）."""
-        by_key = {field.key: field for field in self.fields}
+        by_key = {field.key: field for field in self._fields}
         return [by_key[key] for key in keys]
 
 

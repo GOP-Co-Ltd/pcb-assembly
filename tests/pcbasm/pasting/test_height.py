@@ -26,6 +26,7 @@ from pcbasm.pasting.height import (
     render_height_plane,
     render_planned_points,
 )
+from pcbasm.pasting.probe import ProbeExecutor
 from tests.support.boards import led_blinker_board
 
 _SAMPLING_KWARGS = {"min_radius": 1.5, "min_samples": 3, "max_samples": 9}
@@ -50,22 +51,17 @@ class TestHeightPlaneMeasurer:
 
     @pytest.fixture
     def klipper(self) -> FakeKlipper:
-        return FakeKlipper(_WIDE_LIMITS)
-
-    @pytest.fixture
-    def mock_probe_executor(self, mocker):
-        executor = mocker.Mock()
-        executor.probe.return_value = -1.0
-        return executor
+        klipper = FakeKlipper(_WIDE_LIMITS)
+        klipper.set_status("probe", "last_z_result", -1.0)
+        return klipper
 
     @pytest.fixture
     def stage(self, klipper: FakeKlipper) -> XYZStage:
         return XYZStage(klipper)
 
     @pytest.fixture
-    def mock_board_to_machine(self):
-        """Identity transform (board coords = machine coords)."""
-        return Identity()
+    def probe_executor(self, klipper: FakeKlipper, stage: XYZStage) -> ProbeExecutor:
+        return ProbeExecutor(klipper, stage, settle_sec=0.0)
 
     @pytest.fixture
     def large_copper(self):
@@ -75,7 +71,7 @@ class TestHeightPlaneMeasurer:
 
     def test_measure_records_machine_xy_probe_targets(
         self,
-        mock_probe_executor,
+        probe_executor,
         klipper,
         stage,
         large_copper,
@@ -88,9 +84,15 @@ class TestHeightPlaneMeasurer:
             ]
         )
         probe_zs = [-1.0 - 0.05 * i for i in range(_SAMPLING_KWARGS["max_samples"])]
-        mock_probe_executor.probe.side_effect = probe_zs
+        probe_iter = iter(probe_zs)
+
+        def update_probe_z() -> None:
+            if klipper.sent and "PROBE" in klipper.sent[-1].gcode.to_list():
+                klipper.set_status("probe", "last_z_result", next(probe_iter))
+
+        klipper.settle_with(update_probe_z)
         measurer = HeightPlaneMeasurer(
-            probe_executor=mock_probe_executor,
+            probe_executor=probe_executor,
             klipper=klipper,
             stage=stage,
             **_MEASURER_KWARGS,
@@ -102,7 +104,11 @@ class TestHeightPlaneMeasurer:
             outline=large_copper.polygon,
         )
 
-        move_targets = [(move["x"], move["y"]) for move in klipper.g1_moves()]
+        move_targets = [
+            (move["x"], move["y"])
+            for move in klipper.g1_moves()
+            if "x" in move and "y" in move
+        ]
         assert len(result.points) == len(move_targets)
         for point, move_target in zip(result.points, move_targets):
             assert (point.x, point.y) == pytest.approx(move_target)
@@ -112,16 +118,15 @@ class TestHeightPlaneMeasurer:
 
     def test_measure_keeps_probe_points_inside_board_margin(
         self,
-        mock_probe_executor,
+        probe_executor,
         klipper,
         stage,
-        mock_board_to_machine,
         large_copper,
     ):
         """返却点が基板outlineから設定距離以上内側に収まる."""
         outline = large_copper.polygon
         measurer = HeightPlaneMeasurer(
-            probe_executor=mock_probe_executor,
+            probe_executor=probe_executor,
             klipper=klipper,
             stage=stage,
             **_MEASURER_KWARGS,
@@ -129,7 +134,7 @@ class TestHeightPlaneMeasurer:
 
         result = measurer.measure(
             coppers=[large_copper],
-            board_to_machine=mock_board_to_machine,
+            board_to_machine=Identity(),
             outline=outline,
         )
 
@@ -139,7 +144,7 @@ class TestHeightPlaneMeasurer:
 
     def test_measure_routes_probe_points_by_nearest_actual_move_targets(
         self,
-        mock_probe_executor,
+        probe_executor,
         klipper,
         stage,
         large_copper,
@@ -174,7 +179,7 @@ class TestHeightPlaneMeasurer:
             for p in expected_board_points
         ]
         measurer = HeightPlaneMeasurer(
-            probe_executor=mock_probe_executor,
+            probe_executor=probe_executor,
             klipper=klipper,
             stage=stage,
             **_MEASURER_KWARGS,
@@ -186,7 +191,11 @@ class TestHeightPlaneMeasurer:
             outline=large_copper.polygon,
         )
 
-        move_targets = [(move["x"], move["y"]) for move in klipper.g1_moves()]
+        move_targets = [
+            (move["x"], move["y"])
+            for move in klipper.g1_moves()
+            if "x" in move and "y" in move
+        ]
         assert move_targets == pytest.approx(expected_move_targets)
 
 

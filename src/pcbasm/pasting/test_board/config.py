@@ -73,10 +73,22 @@ class CustomPadDraft:
     corner_radius_mm: float = 0.0
     name: str = ""
 
+    def validate(self) -> str | None:
+        """ID 採番前の任意寸法パッドを検証し、問題があれば説明を返す."""
+
+        return _validate_custom_pad_fields(
+            name=self.name,
+            shape_id=self.shape,
+            width_mm=self.width_mm,
+            height_mm=self.height_mm,
+            corner_radius_mm=self.corner_radius_mm,
+            is_draft=True,
+        )
+
     def normalized(self) -> CustomPadDraft:
         """形状に不要な寸法をコア側で canonical な値へ解決する."""
 
-        if (message := validate_custom_pad(self)) is not None:
+        if (message := self.validate()) is not None:
             raise BoardConfigError(message)
         shape = _CUSTOM_PAD_SHAPE_BY_ID[self.shape]
         return attrs.evolve(
@@ -112,6 +124,18 @@ class CustomPadSpec:
     width_mm: float
     height_mm: float
     corner_radius_mm: float = 0.0
+
+    def validate(self) -> str | None:
+        """保存用の任意寸法パッドを検証し、問題があれば説明を返す."""
+
+        return _validate_custom_pad_fields(
+            name=self.name,
+            shape_id=self.shape,
+            width_mm=self.width_mm,
+            height_mm=self.height_mm,
+            corner_radius_mm=self.corner_radius_mm,
+            is_draft=False,
+        )
 
 
 @attrs.frozen
@@ -246,7 +270,7 @@ class BoardConfig:
             if custom_pad.catalog_id in custom_ids:
                 return f"任意パッドが重複しています: {custom_pad.catalog_id}"
             custom_ids.add(custom_pad.catalog_id)
-            if message := validate_custom_pad(custom_pad):
+            if message := custom_pad.validate():
                 return message
 
         seen: set[str] = set()
@@ -342,56 +366,55 @@ class _BoardDocument:
     patterns: tuple[PatternSpec, ...]
 
 
-def validate_custom_pad(
-    custom_pad: CustomPadDraft | CustomPadSpec,
+def _validate_custom_pad_fields(
+    *,
+    name: str,
+    shape_id: CustomPadShapeId,
+    width_mm: float,
+    height_mm: float,
+    corner_radius_mm: float,
+    is_draft: bool,
 ) -> str | None:
     """任意寸法パッドを検証し、問題があれば説明を返す."""
 
-    if not isinstance(
-        custom_pad,
-        CustomPadDraft | CustomPadSpec,
-    ):
-        return "任意パッドの形式が不正です"
-    if not isinstance(custom_pad.name, str):
+    if not isinstance(name, str):
         return "任意パッドの名称は文字列で指定してください"
-    name = custom_pad.name.strip()
-    if isinstance(custom_pad, CustomPadSpec) and not name:
+    stripped_name = name.strip()
+    if not is_draft and not stripped_name:
         return "任意パッドの名称を入力してください"
-    if len(name) > 120:
+    if len(stripped_name) > 120:
         return "任意パッドの名称は120文字以下で指定してください"
-    if not is_custom_pad_shape_id(custom_pad.shape):
-        return f"任意パッド形状が不正です: {custom_pad.shape}"
-    shape = _CUSTOM_PAD_SHAPE_BY_ID[custom_pad.shape]
-    if not is_finite_number(custom_pad.width_mm) or custom_pad.width_mm <= 0:
+    if not is_custom_pad_shape_id(shape_id):
+        return f"任意パッド形状が不正です: {shape_id}"
+    shape = _CUSTOM_PAD_SHAPE_BY_ID[shape_id]
+    if not is_finite_number(width_mm) or width_mm <= 0:
         return "任意パッドの幅／直径は正の有限値が必要です"
-    if not is_kicad_length(custom_pad.width_mm, maximum_mm=_KICAD_MAX_PAD_SIZE_MM):
+    if not is_kicad_length(width_mm, maximum_mm=_KICAD_MAX_PAD_SIZE_MM):
         return f"任意パッドの幅／直径は{_KICAD_PAD_SIZE_RANGE_TEXT}で指定してください"
-    is_draft = isinstance(custom_pad, CustomPadDraft)
     if shape.uses_height or not is_draft:
-        if not is_finite_number(custom_pad.height_mm) or custom_pad.height_mm <= 0:
+        if not is_finite_number(height_mm) or height_mm <= 0:
             return "任意パッドの高さは正の有限値が必要です"
-        if not is_kicad_length(custom_pad.height_mm, maximum_mm=_KICAD_MAX_PAD_SIZE_MM):
+        if not is_kicad_length(height_mm, maximum_mm=_KICAD_MAX_PAD_SIZE_MM):
             return f"任意パッドの高さは{_KICAD_PAD_SIZE_RANGE_TEXT}で指定してください"
     if (
         not is_draft
-        and custom_pad.shape == "circle"
-        and not math.isclose(custom_pad.width_mm, custom_pad.height_mm, abs_tol=1e-9)
+        and shape_id == "circle"
+        and not math.isclose(width_mm, height_mm, abs_tol=1e-9)
     ):
         return "円パッドの幅と高さには同じ直径を指定してください"
-    radius = custom_pad.corner_radius_mm
     if shape.uses_corner_radius:
-        if not is_finite_number(radius):
+        if not is_finite_number(corner_radius_mm):
             return "任意パッドの角丸半径は有限値が必要です"
-        if radius <= 0:
+        if corner_radius_mm <= 0:
             return "角丸矩形の角丸半径は0より大きい値が必要です"
-        if not is_kicad_length(radius):
+        if not is_kicad_length(corner_radius_mm):
             return f"任意パッドの角丸半径は{_KICAD_LENGTH_RANGE_TEXT}で指定してください"
-        if radius > min(custom_pad.width_mm, custom_pad.height_mm) / 2.0:
+        if corner_radius_mm > min(width_mm, height_mm) / 2.0:
             return "角丸矩形の角丸半径は短辺の半分以下で指定してください"
     elif not is_draft:
-        if not is_finite_number(radius):
+        if not is_finite_number(corner_radius_mm):
             return "任意パッドの角丸半径は有限値が必要です"
-        if radius != 0:
+        if corner_radius_mm != 0:
             return f"{shape.label}では角丸半径を指定できません"
     return None
 

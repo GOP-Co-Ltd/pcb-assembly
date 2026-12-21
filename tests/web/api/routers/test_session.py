@@ -37,7 +37,6 @@
 from __future__ import annotations
 
 import socket
-import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -49,7 +48,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 
 from pcbasm.hal.fake import FakeAudioPlayer
-from tests.support.polling import before_deadline
+from tests.support.polling import before_deadline, wait_until
 from tests.support.web import (
     fake_motion_stage,
     motion_devices,
@@ -327,14 +326,12 @@ def _receive_type(
 
 def _wait_status(client: TestClient, status: str, *, timeout: float = 30.0) -> None:
     """GET /api/jobs/current をポーリングして指定ステータスを待つ（締切はテスト側）."""
-    deadline = time.monotonic() + timeout
-    job: dict[str, Any] | None = None
-    while time.monotonic() < deadline:
-        job = client.get("/api/jobs/current").json()["job"]
-        if job is not None and job["status"] == status:
-            return
-        time.sleep(0.02)
-    pytest.fail(f"{timeout}s 以内に status={status} になりませんでした: {job}")
+    wait_until(
+        lambda: (job := client.get("/api/jobs/current").json()["job"]) is not None
+        and job["status"] == status,
+        timeout=timeout,
+        what=f"status={status}",
+    )
 
 
 def _register_prompting(app: FastAPI, name: str = "control_prompt") -> None:

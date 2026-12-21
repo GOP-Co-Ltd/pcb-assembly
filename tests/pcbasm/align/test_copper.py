@@ -12,9 +12,7 @@ import shapely
 
 from pcbasm.align import (
     CopperEdgeMatcher,
-    CopperProjection,
     CopperProjector,
-    EdgeMatch,
 )
 from pcbasm.geometry import Compose, Matrix2d, Point2d, Rotation, Shift, Transform
 from tests.support.camera_model import make_camera_model
@@ -131,7 +129,6 @@ class TestCopperProjector:
             [_square(0.0, 0.0, 2.0)], image_size=(320, 200)
         ).project(Point2d(0.0, 0.0))
 
-        assert isinstance(projection, CopperProjection)
         for mask in (projection.fill_mask, projection.edge_mask):
             assert mask.shape == (200, 320)
             assert mask.dtype == np.uint8
@@ -286,7 +283,7 @@ class TestCopperEdgeMatcher:
         """観測と想定が完全一致 → offset (0,0) かつ mean_distance ≈ 0."""
         match = matcher.match(_edge_ring(), _edge_ring(), MATCH_ROI)
 
-        assert isinstance(match, EdgeMatch)
+        assert match is not None
         assert match.offset.px.x == pytest.approx(0.0, abs=1.0)
         assert match.offset.px.y == pytest.approx(0.0, abs=1.0)
         assert match.rms_distance_px == pytest.approx(0.0, abs=0.5)

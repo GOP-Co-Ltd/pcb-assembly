@@ -69,9 +69,9 @@ class PasteDatasetStore:
             f".{milliseconds:03d}{timestamp.strftime('%z')}"
         )
         store = cls(root, _available_stem(root, base))
-        store._working_path.mkdir()
+        store.working_path.mkdir()
         for phase in ("pre", "post"):
-            (store._working_path / phase).mkdir()
+            (store.working_path / phase).mkdir()
         return store
 
     def __enter__(self) -> Self:

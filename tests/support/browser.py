@@ -6,7 +6,6 @@ import asyncio
 import json
 import shutil
 import threading
-import time
 from collections.abc import Callable
 from typing import Any, override
 
@@ -318,29 +317,40 @@ def wait_for_config(
     timeout: float = 5.0,
 ) -> dict[str, Any]:
     """Pad-config が predicate を満たすまで GET でポーリングし、満たした config を返す."""
-    deadline = time.monotonic() + timeout
-    while True:
+    matched: list[dict[str, Any]] = []
+
+    def matches() -> bool:
         config = get_pad_config(live_server)
         if predicate(config):
-            return config
-        if time.monotonic() > deadline:
-            raise AssertionError(f"pad-config が期待状態にならない: {describe}")
-        time.sleep(0.05)
+            matched.append(config)
+            return True
+        return False
+
+    wait_until(
+        matches,
+        timeout=timeout,
+        interval=0.05,
+        what=f"pad-config が期待状態になること ({describe})",
+    )
+    return matched[0]
 
 
 def wait_machine_field(
     base_url: str, key: str, expected: object, *, timeout: float = 5.0
 ) -> None:
     """Machine 設定の 1 フィールドが期待値になるまで REST 経由で待つ."""
-    deadline = time.monotonic() + timeout
-    while True:
+
+    def matches() -> bool:
         response = httpx.get(f"{base_url}/api/machine_config", timeout=_HTTP_TIMEOUT)
         fields = {field["key"]: field for field in response.json()["fields"]}
-        if fields[key]["value"] == expected:
-            return
-        if time.monotonic() > deadline:
-            raise AssertionError(f"{key} が {expected} に保存されない: {fields[key]}")
-        time.sleep(0.05)
+        return fields[key]["value"] == expected
+
+    wait_until(
+        matches,
+        timeout=timeout,
+        interval=0.05,
+        what=f"{key} が {expected!r} に保存されること",
+    )
 
 
 def respond_prompt(

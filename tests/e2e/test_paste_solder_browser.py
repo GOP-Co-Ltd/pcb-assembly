@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from playwright.sync_api import expect
 
 from tests.support.browser import (
@@ -103,6 +104,13 @@ def _open_pasting_pad_editor(page: Any, live_ui: LiveUi, feature: str):
 
 def _open_paste_solder(page: Any, live_ui: LiveUi):
     _open_pasting_pad_editor(page, live_ui, "paste_solder")
+
+
+def _open_led_blinker_paste_solder(
+    live_server: LiveServer, live_ui: LiveUi, page: Any
+) -> None:
+    _select_led_blinker(live_server)
+    _open_paste_solder(page, live_ui)
 
 
 def _find_pad(config: dict[str, Any], pad_id: str) -> dict[str, Any]:
@@ -331,6 +339,25 @@ def _wait_for_purge_marker_source(page: Any, source: str) -> None:
     )
 
 
+def _select_and_verify_persists(
+    page: Any,
+    live_server: LiveServer,
+    live_ui: LiveUi,
+    field: str,
+    testid: str,
+    option: str,
+) -> Any:
+    """L0 行の select を変更し、保存とリロード後の復元を確認して再取得した L0 行を返す."""
+    select = _field_select(pad_row(page, "L0"), field, testid)
+    select.select_option(option)
+    _wait_for_override(live_server, "L0", field, option)
+    _open_paste_solder(page, live_ui)
+    root_row = pad_row(page, "L0")
+    reloaded = _field_select(root_row, field, testid)
+    assert reloaded.input_value(timeout=_BROWSER_TIMEOUT_MS) == option
+    return root_row
+
+
 def _assert_in_viewport(page: Any, locator: Any):
     box = locator.bounding_box(timeout=_BROWSER_TIMEOUT_MS)
     assert box is not None
@@ -350,8 +377,7 @@ class TestPasteSolderBrowserRendering:
     def test_pad_svg_contains_visible_polygons(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         for testid in (
             "pad-layer-top",
@@ -446,8 +472,7 @@ class TestPasteSolderBrowserRendering:
     def test_fake_camera_preview_image_loads(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         preview = browser_page.get_by_test_id("preview-img")
         preview.wait_for(state="visible", timeout=_BROWSER_TIMEOUT_MS)
@@ -461,9 +486,7 @@ class TestPasteSolderBrowserRendering:
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
         """銅箔はパージ位置を選ぶための背景として描き、当たり判定を持たない."""
-        _select_led_blinker(live_server)
-
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         copper = browser_page.get_by_test_id("pad-copper")
         copper.first.wait_for(state="attached", timeout=_BROWSER_TIMEOUT_MS)
 
@@ -492,9 +515,7 @@ class TestPasteSolderBrowserRendering:
         tests/web/api/routers/pasting/test_board.py::TestInitialPurgePadConfig /
         TestInitialPurgePoint が担当する。
         """
-        _select_led_blinker(live_server)
-
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         set_point_button = browser_page.get_by_test_id("pad-set-initial-purge-point")
         pad_status = browser_page.get_by_test_id("pad-initial-purge-pad")
         marker = browser_page.get_by_test_id("pad-purge-marker")
@@ -535,9 +556,7 @@ class TestPasteSolderBrowserRendering:
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
         """初回パージ量の入力は machine 設定へ保存され、基板の解決結果に反映される."""
-        _select_led_blinker(live_server)
-
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         amount = browser_page.get_by_test_id("pad-initial-purge-amount")
         amount.wait_for(state="visible", timeout=_BROWSER_TIMEOUT_MS)
         amount.fill("0.25")
@@ -549,9 +568,7 @@ class TestPasteSolderBrowserRendering:
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
         """測定位置は 1 点ずつ増え、撮影範囲が点線の四角で描かれる."""
-        _select_led_blinker(live_server)
-
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         add_button = browser_page.get_by_test_id("pad-set-flow-calibration-point")
         markers = browser_page.get_by_test_id("pad-flow-calibration-marker")
         crops = browser_page.get_by_test_id("pad-flow-calibration-crop")
@@ -626,8 +643,7 @@ class TestPasteSolderBrowserPadInteraction:
     def test_enum_and_height_controls_persist_after_reload(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         root_row = pad_row(browser_page, "L0")
         mode_select = _field_select(
@@ -638,23 +654,22 @@ class TestPasteSolderBrowserPadInteraction:
             timeout=_BROWSER_TIMEOUT_MS
         )
 
-        mode_select.select_option("line")
-        _wait_for_override(live_server, "L0", "dispense_mode", "line")
-        _open_paste_solder(browser_page, live_ui)
-        root_row = pad_row(browser_page, "L0")
-        mode_select = _field_select(
-            root_row, "dispense_mode", "pad-dispense-mode-select"
+        root_row = _select_and_verify_persists(
+            browser_page,
+            live_server,
+            live_ui,
+            "dispense_mode",
+            "pad-dispense-mode-select",
+            "line",
         )
-        assert mode_select.input_value(timeout=_BROWSER_TIMEOUT_MS) == "line"
-
-        mode_select.select_option("area")
-        _wait_for_override(live_server, "L0", "dispense_mode", "area")
-        _open_paste_solder(browser_page, live_ui)
-        root_row = pad_row(browser_page, "L0")
-        mode_select = _field_select(
-            root_row, "dispense_mode", "pad-dispense-mode-select"
+        root_row = _select_and_verify_persists(
+            browser_page,
+            live_server,
+            live_ui,
+            "dispense_mode",
+            "pad-dispense-mode-select",
+            "area",
         )
-        assert mode_select.input_value(timeout=_BROWSER_TIMEOUT_MS) == "area"
 
         direction_select = _field_select(
             root_row, "line_direction", "pad-line-direction-select"
@@ -662,14 +677,14 @@ class TestPasteSolderBrowserPadInteraction:
         assert "指定なし" in direction_select.locator("option:checked").text_content(
             timeout=_BROWSER_TIMEOUT_MS
         )
-        direction_select.select_option("outward")
-        _wait_for_override(live_server, "L0", "line_direction", "outward")
-        _open_paste_solder(browser_page, live_ui)
-        root_row = pad_row(browser_page, "L0")
-        direction_select = _field_select(
-            root_row, "line_direction", "pad-line-direction-select"
+        root_row = _select_and_verify_persists(
+            browser_page,
+            live_server,
+            live_ui,
+            "line_direction",
+            "pad-line-direction-select",
+            "outward",
         )
-        assert direction_select.input_value(timeout=_BROWSER_TIMEOUT_MS) == "outward"
 
         height_select = _field_select(
             root_row, "paste_height", "pad-height-mode-select"
@@ -694,8 +709,7 @@ class TestPasteSolderBrowserPadInteraction:
     def test_micro_line_row_edits_heights_in_paste_height_column(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         # 始点高・終点高は独立した列を持たない
         assert (
@@ -932,8 +946,7 @@ class TestPasteSolderBrowserPadInteraction:
     def test_active_job_locks_pad_editor(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         start = httpx.post(
             f"{live_server.base_url}/api/jobs/job_demo",
@@ -951,8 +964,7 @@ class TestPasteSolderBrowserPadInteraction:
     def test_export_download_is_named_by_board_and_timestamp(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         with browser_page.expect_download(timeout=_BROWSER_TIMEOUT_MS) as info:
             browser_page.get_by_test_id("pad-export-config").click()
@@ -1122,8 +1134,7 @@ class TestPasteSolderBrowserTactEstimate:
         browser_page,
         moonraker: FakeMoonraker,
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         label = browser_page.get_by_test_id("tact-estimate-label")
         detail = browser_page.get_by_test_id("tact-estimate-detail")
         expect(label).to_have_text(re.compile(r"^\d+時間\d+分\d+秒$"))
@@ -1148,8 +1159,7 @@ class TestPasteSolderBrowserTactEstimate:
         moonraker: FakeMoonraker,
     ):
         """Auto しきい値は塗布方式を変えるので、machine 全体設定欄を保存しても取り直す."""
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
         label = browser_page.get_by_test_id("tact-estimate-label")
         expect(label).to_have_text(re.compile(r"^\d+時間\d+分\d+秒$"))
         before = label.text_content()
@@ -1164,8 +1174,7 @@ class TestPasteSolderBrowserTactEstimate:
     def test_unreachable_klipper_shows_the_reason(
         self, live_server: LiveServer, live_ui: LiveUi, browser_page
     ):
-        _select_led_blinker(live_server)
-        _open_paste_solder(browser_page, live_ui)
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
 
         expect(browser_page.get_by_test_id("tact-estimate-label")).to_have_text("—")
         expect(browser_page.get_by_test_id("tact-estimate-detail")).to_contain_text(
@@ -1200,53 +1209,59 @@ class TestPasteSolderBrowserResponsiveLayout:
         )
         assert browser_page.get_by_test_id("machine-control").is_hidden()
 
+    @pytest.mark.parametrize(
+        ("name", "width", "height"), _VIEWPORTS, ids=[v[0] for v in _VIEWPORTS]
+    )
     def test_key_panels_do_not_create_horizontal_overflow(
-        self, live_server: LiveServer, live_ui: LiveUi, browser_page
+        self,
+        live_server: LiveServer,
+        live_ui: LiveUi,
+        browser_page,
+        name: str,
+        width: int,
+        height: int,
     ):
-        _select_led_blinker(live_server)
-
-        for name, width, height in _VIEWPORTS:
-            browser_page.set_viewport_size({"width": width, "height": height})
-            _open_paste_solder(browser_page, live_ui)
-            overflow = browser_page.evaluate(
-                """(testids) => {
-                    const doc = document.documentElement;
-                    const missing = [];
-                    const outOfViewport = [];
-                    for (const testid of testids) {
-                        const el = document.querySelector(`[data-testid="${testid}"]`);
-                        if (!el) {
-                            missing.push(testid);
-                            continue;
-                        }
-                        const rect = el.getBoundingClientRect();
-                        if (rect.left < -1 || rect.right > window.innerWidth + 1) {
-                            outOfViewport.push({
-                                testid,
-                                left: rect.left,
-                                right: rect.right,
-                                width: window.innerWidth,
-                            });
-                        }
+        browser_page.set_viewport_size({"width": width, "height": height})
+        _open_led_blinker_paste_solder(live_server, live_ui, browser_page)
+        overflow = browser_page.evaluate(
+            """(testids) => {
+                const doc = document.documentElement;
+                const missing = [];
+                const outOfViewport = [];
+                for (const testid of testids) {
+                    const el = document.querySelector(`[data-testid="${testid}"]`);
+                    if (!el) {
+                        missing.push(testid);
+                        continue;
                     }
-                    return {
-                        docOverflow: doc.scrollWidth - doc.clientWidth,
-                        missing,
-                        outOfViewport,
-                    };
-                }""",
-                [
-                    "pad-editor-toolbar",
-                    "pad-select-tools",
-                    "pad-route-tools",
-                    "pad-initial-purge-tools",
-                    "pad-config-tools",
-                    "pad-viewer",
-                    "preview-img",
-                    "job-run",
-                ],
-            )
+                    const rect = el.getBoundingClientRect();
+                    if (rect.left < -1 || rect.right > window.innerWidth + 1) {
+                        outOfViewport.push({
+                            testid,
+                            left: rect.left,
+                            right: rect.right,
+                            width: window.innerWidth,
+                        });
+                    }
+                }
+                return {
+                    docOverflow: doc.scrollWidth - doc.clientWidth,
+                    missing,
+                    outOfViewport,
+                };
+            }""",
+            [
+                "pad-editor-toolbar",
+                "pad-select-tools",
+                "pad-route-tools",
+                "pad-initial-purge-tools",
+                "pad-config-tools",
+                "pad-viewer",
+                "preview-img",
+                "job-run",
+            ],
+        )
 
-            assert overflow["missing"] == [], name
-            assert overflow["docOverflow"] <= 1, (name, overflow)
-            assert overflow["outOfViewport"] == [], (name, overflow)
+        assert overflow["missing"] == [], name
+        assert overflow["docOverflow"] <= 1, (name, overflow)
+        assert overflow["outOfViewport"] == [], (name, overflow)

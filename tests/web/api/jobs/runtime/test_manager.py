@@ -169,25 +169,35 @@ class TestLifecycle:
         with pytest.raises(KeyError):
             manager.start("no-such-job", {})
 
-    def test_start_with_invalid_params_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
+    @pytest.mark.parametrize(
+        ("requires_pcb", "params", "submitted"),
+        [
+            pytest.param(
+                False,
+                (ParamSpec(name="ratio", label="比率", value_type="float"),),
+                {"ratio": "abc"},
+                id="invalid-params",
+            ),
+            pytest.param(True, (), {}, id="missing-pcb"),
+        ],
+    )
+    def test_start_rejects_invalid_params_or_missing_pcb(
+        self,
+        manager: JobManager,
+        catalog: JobCatalog,
+        requires_pcb: bool,
+        params: tuple[ParamSpec, ...],
+        submitted: dict[str, object],
     ):
         _register(
             catalog,
             lambda ctx: None,
-            params=(ParamSpec(name="ratio", label="比率", value_type="float"),),
+            params=params,
+            requires_pcb=requires_pcb,
         )
 
         with pytest.raises(ValueError):
-            manager.start("synthetic", {"ratio": "abc"})
-
-    def test_start_requires_pcb_without_selection_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        _register(catalog, lambda ctx: None, requires_pcb=True)
-
-        with pytest.raises(ValueError):
-            manager.start("synthetic", {})
+            manager.start("synthetic", submitted)
 
     def test_start_persists_declared_param_defaults(
         self,
@@ -564,37 +574,36 @@ class TestCommands:
         assert record.status == JobStatus.SUCCEEDED
         assert received == [{"type": "jog", "axis": "x", "distance": 0.1}]
 
-    def test_submit_command_without_type_key_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
+    @pytest.mark.parametrize(
+        ("accepts_commands", "command"),
+        [
+            pytest.param(True, {"axis": "x"}, id="missing-type"),
+            pytest.param(False, {"type": "jog"}, id="non-accepting-job"),
+            pytest.param(None, {"type": "jog"}, id="no-active-job"),
+        ],
+    )
+    def test_invalid_submit_raises_value_error(
+        self,
+        manager: JobManager,
+        catalog: JobCatalog,
+        accepts_commands: bool | None,
+        command: dict[str, object],
     ):
-        gate = _register_gated(catalog, accepts_commands=True)
+        if accepts_commands is None:
+            with pytest.raises(ValueError):
+                manager.submit_command(command)
+            return
+
+        gate = _register_gated(catalog, accepts_commands=accepts_commands)
         record = manager.start("gated", {})
         wait_until(lambda: record.status == JobStatus.RUNNING)
 
         try:
             with pytest.raises(ValueError):
-                manager.submit_command({"axis": "x"})
+                manager.submit_command(command)
         finally:
             gate.set()
         wait_until(lambda: record.status.terminal)
-
-    def test_submit_to_non_accepting_job_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        gate = _register_gated(catalog, accepts_commands=False)
-        record = manager.start("gated", {})
-        wait_until(lambda: record.status == JobStatus.RUNNING)
-
-        try:
-            with pytest.raises(ValueError):
-                manager.submit_command({"type": "jog"})
-        finally:
-            gate.set()
-        wait_until(lambda: record.status.terminal)
-
-    def test_submit_without_active_job_raises_value_error(self, manager: JobManager):
-        with pytest.raises(ValueError):
-            manager.submit_command({"type": "jog"})
 
     def test_abort_while_waiting_command_is_immediate(
         self, manager: JobManager, catalog: JobCatalog
@@ -1112,58 +1121,51 @@ class TestUpdateCurrentParams:
             persisted_params=("line_length",),
         )
 
-    def test_update_without_active_job_raises_value_error(self, manager: JobManager):
-        with pytest.raises(ValueError):
-            manager.update_current_params({"line_length": 5.0})
-
-    def test_update_after_terminal_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        _register(catalog, lambda ctx: None, params=self._PARAMS, name="quick")
-        record = manager.start("quick", {})
-        wait_until(lambda: record.status.terminal)
-
-        with pytest.raises(ValueError):
-            manager.update_current_params({"line_length": 5.0})
-
-    def test_returns_validated_runtime_subset(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        gate = threading.Event()
-        reads: list[object] = []
-        self._register_param_reader(catalog, gate, reads)
-        record = manager.start("reader", {})
-        wait_until(lambda: record.status == JobStatus.RUNNING)
-
-        try:
-            applied = manager.update_current_params({"line_length": 12.5})
-        finally:
-            gate.set()
-        wait_until(lambda: record.status.terminal)
-
-        assert applied == {"line_length": 12.5}
-
-    def test_fixed_param_update_raises_value_error(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        gate = threading.Event()
-        reads: list[object] = []
-        self._register_param_reader(catalog, gate, reads)
-        record = manager.start("reader", {})
-        wait_until(lambda: record.status == JobStatus.RUNNING)
-
-        try:
+    @pytest.mark.parametrize(
+        ("mode", "values"),
+        [
+            pytest.param("no-job", {"line_length": 5.0}, id="no-active-job"),
+            pytest.param("terminal", {"line_length": 5.0}, id="after-terminal"),
             # board_width は runtime_editable=False（固定）
+            pytest.param("running", {"board_width": 99.0}, id="fixed-param"),
+        ],
+    )
+    def test_invalid_update_raises_value_error(
+        self,
+        manager: JobManager,
+        catalog: JobCatalog,
+        mode: str,
+        values: dict[str, object],
+    ):
+        if mode == "no-job":
             with pytest.raises(ValueError):
-                manager.update_current_params({"board_width": 99.0})
+                manager.update_current_params(values)
+            return
+        if mode == "terminal":
+            _register(catalog, lambda ctx: None, params=self._PARAMS, name="quick")
+            record = manager.start("quick", {})
+            wait_until(lambda: record.status.terminal)
+            with pytest.raises(ValueError):
+                manager.update_current_params(values)
+            return
+
+        gate = threading.Event()
+        reads: list[object] = []
+        self._register_param_reader(catalog, gate, reads)
+        record = manager.start("reader", {})
+        wait_until(lambda: record.status == JobStatus.RUNNING)
+
+        try:
+            with pytest.raises(ValueError):
+                manager.update_current_params(values)
         finally:
             gate.set()
         wait_until(lambda: record.status.terminal)
 
-    def test_live_params_reflect_update_on_next_read(
+    def test_live_params_and_record_reflect_update(
         self, manager: JobManager, catalog: JobCatalog
     ):
-        """編集前の読みは旧値、編集後の読みは新値（ctx.params のライブビュー）."""
+        """戻り値・record.params（GET /jobs/current 用）・ctx.params（ライブビュー）が新値を映す."""
         gate = threading.Event()
         reads: list[object] = []
         self._register_param_reader(catalog, gate, reads)
@@ -1171,29 +1173,16 @@ class TestUpdateCurrentParams:
         # gate 前の最初の読みが入るまで待つ
         wait_until(lambda: len(reads) == 1)
 
-        manager.update_current_params({"line_length": 20.0})
-        gate.set()
+        try:
+            applied = manager.update_current_params({"line_length": 20.0})
+            assert applied == {"line_length": 20.0}
+            assert record.params["line_length"] == 20.0
+        finally:
+            gate.set()
         wait_until(lambda: record.status.terminal)
 
         # 1 回目（編集前）は開始時の値、2 回目（編集後）は新値
         assert reads == [10.0, 20.0]
-
-    def test_record_params_reflect_update_for_get_current(
-        self, manager: JobManager, catalog: JobCatalog
-    ):
-        """GET /jobs/current の元になる record.params も新値を映す."""
-        gate = threading.Event()
-        reads: list[object] = []
-        self._register_param_reader(catalog, gate, reads)
-        record = manager.start("reader", {"line_length": 10.0})
-        wait_until(lambda: record.status == JobStatus.RUNNING)
-
-        try:
-            manager.update_current_params({"line_length": 30.0})
-            assert record.params["line_length"] == 30.0
-        finally:
-            gate.set()
-        wait_until(lambda: record.status.terminal)
 
     def test_persist_true_saves_next_form_default(
         self,

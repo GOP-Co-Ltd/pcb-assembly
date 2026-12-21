@@ -46,10 +46,7 @@ from pcbasm.pasting.paste_volume.dataset.plan import (
     grid_spec_from_params,
     plan_dot_grid,
     plan_views,
-    validate_capture_reach,
     validate_crop_in_frame,
-    validate_dispense_reach,
-    validate_min_rotations,
 )
 from pcbasm.pasting.paste_volume.dataset.reader import DatasetSession
 from pcbasm.pasting.paste_volume.dataset.recorder import (
@@ -443,8 +440,8 @@ def _plan_collection(
     )
     if views is None:
         raise ValueError(view_error)
-    rotation_error = validate_min_rotations(
-        plan.spec, rotations_per_ul=solder.dispenser.rotations_per_ul
+    rotation_error = plan.spec.validate_min_rotations(
+        rotations_per_ul=solder.dispenser.rotations_per_ul
     )
     if rotation_error is not None:
         raise ValueError(rotation_error)
@@ -505,14 +502,13 @@ def _check_reach(
     """
     limits = session.stage.limits
     for error in (
-        validate_capture_reach(
-            plan,
+        plan.validate_capture_reach(
             views,
             board_to_stage=session.board_frame.board_transform,
             limits=limits,
         ),
-        validate_dispense_reach(
-            plan, board_to_machine=session.board_to_machine, limits=limits
+        plan.validate_dispense_reach(
+            board_to_machine=session.board_to_machine, limits=limits
         ),
     ):
         if error is not None:

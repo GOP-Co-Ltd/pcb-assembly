@@ -25,60 +25,60 @@ class TestRadialDeadzone:
     @pytest.mark.parametrize(
         ("x", "y"), [(RESTING, RESTING), (-RESTING, RESTING), (0.0, 0.0), (0.15, 0.0)]
     )
-    def test_inside_deadzone_is_zero(self, x: float, y: float) -> None:
+    def test_inside_deadzone_is_zero(self, x: float, y: float):
         assert radial_deadzone(x, y, 0.15) == (0.0, 0.0)
 
     @pytest.mark.parametrize(
         ("x", "y"), [(1.0, 0.0), (0.0, -1.0), (math.sqrt(0.5), math.sqrt(0.5))]
     )
-    def test_full_tilt_is_unit_length(self, x: float, y: float) -> None:
+    def test_full_tilt_is_unit_length(self, x: float, y: float):
         sx, sy = radial_deadzone(x, y, 0.15)
         assert math.hypot(sx, sy) == pytest.approx(1.0)
         assert (sx, sy) == pytest.approx((x, y))
 
-    def test_corner_is_clamped_to_unit_and_keeps_direction(self) -> None:
+    def test_corner_is_clamped_to_unit_and_keeps_direction(self):
         sx, sy = radial_deadzone(1.0, -1.0, 0.15)
         assert math.hypot(sx, sy) == pytest.approx(1.0)
         assert math.atan2(sy, sx) == pytest.approx(math.atan2(-1.0, 1.0))
 
-    def test_keeps_direction_between_deadzone_and_edge(self) -> None:
+    def test_keeps_direction_between_deadzone_and_edge(self):
         sx, sy = radial_deadzone(0.3, 0.4, 0.15)
         # 距離 0.5 → (0.5 - 0.15) / 0.85
         assert math.hypot(sx, sy) == pytest.approx(0.35 / 0.85)
         assert math.atan2(sy, sx) == pytest.approx(math.atan2(0.4, 0.3))
 
-    def test_is_continuous_at_boundary(self) -> None:
+    def test_is_continuous_at_boundary(self):
         sx, sy = radial_deadzone(0.15 + 1e-9, 0.0, 0.15)
         assert math.hypot(sx, sy) == pytest.approx(0.0, abs=1e-8)
 
     @pytest.mark.parametrize(
         ("x", "y"), [(0.0213, -0.0213), (0.3, 0.4), (-0.6, 0.8), (1.0, 0.0)]
     )
-    def test_zero_deadzone_passes_through(self, x: float, y: float) -> None:
+    def test_zero_deadzone_passes_through(self, x: float, y: float):
         assert radial_deadzone(x, y, 0.0) == pytest.approx((x, y))
 
 
 class TestAxialDeadzone:
     @pytest.mark.parametrize("value", [RESTING, -RESTING, 0.0, 0.15, -0.15])
-    def test_inside_deadzone_is_zero(self, value: float) -> None:
+    def test_inside_deadzone_is_zero(self, value: float):
         assert axial_deadzone(value, 0.15) == 0.0
 
     @pytest.mark.parametrize(
         ("value", "expected"), [(1.0, 1.0), (-1.0, -1.0), (0.5, 0.35 / 0.85)]
     )
-    def test_rescales_outside_deadzone(self, value: float, expected: float) -> None:
+    def test_rescales_outside_deadzone(self, value: float, expected: float):
         assert axial_deadzone(value, 0.15) == pytest.approx(expected)
 
-    def test_is_continuous_at_boundary(self) -> None:
+    def test_is_continuous_at_boundary(self):
         assert axial_deadzone(-(0.15 + 1e-9), 0.15) == pytest.approx(0.0, abs=1e-8)
 
     @pytest.mark.parametrize("value", [-1.0, -0.0213, 0.0, 0.5, 1.0])
-    def test_zero_deadzone_passes_through(self, value: float) -> None:
+    def test_zero_deadzone_passes_through(self, value: float):
         assert axial_deadzone(value, 0.0) == pytest.approx(value)
 
 
 class TestStickVelocity:
-    def test_neutral_is_zero(self) -> None:
+    def test_neutral_is_zero(self):
         assert stick_velocity(StickInput(), MAX) == Velocity()
 
     @pytest.mark.parametrize(
@@ -94,28 +94,28 @@ class TestStickVelocity:
     )
     def test_full_tilt_is_max_velocity_in_machine_axes(
         self, stick: StickInput, expected: Velocity
-    ) -> None:
+    ):
         assert stick_velocity(stick, MAX, deadzone_xy=0.15, deadzone_z=0.15) == expected
 
-    def test_resting_values_do_not_move(self) -> None:
+    def test_resting_values_do_not_move(self):
         stick = StickInput(x=RESTING, y=-RESTING, z=RESTING)
         assert (
             stick_velocity(stick, MAX, deadzone_xy=0.15, deadzone_z=0.15) == Velocity()
         )
 
-    def test_default_deadzone_is_zero(self) -> None:
+    def test_default_deadzone_is_zero(self):
         velocity = stick_velocity(StickInput(x=RESTING, y=RESTING, z=-RESTING), MAX)
         assert (velocity.x, velocity.y, velocity.z) == pytest.approx(
             (RESTING * 100.0, -RESTING * 80.0, -RESTING * 20.0)
         )
 
-    def test_diagonal_does_not_exceed_max(self) -> None:
+    def test_diagonal_does_not_exceed_max(self):
         velocity = stick_velocity(StickInput(x=1.0, y=1.0), MAX, deadzone_xy=0.15)
         assert math.hypot(velocity.x / MAX.x, velocity.y / MAX.y) == pytest.approx(1.0)
         assert velocity.x > 0
         assert velocity.y < 0
 
-    def test_xy_and_z_deadzones_are_independent(self) -> None:
+    def test_xy_and_z_deadzones_are_independent(self):
         stick = StickInput(x=0.2, z=0.2)
         velocity = stick_velocity(stick, MAX, deadzone_xy=0.3, deadzone_z=0.1)
         assert velocity.x == 0.0

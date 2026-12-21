@@ -91,15 +91,6 @@ class TestParseCalibration:
         assert error is not None
         assert "schema_version" in error
 
-    def test_rejects_a_foreign_kind(self):
-        payload = _document()
-        payload["kind"] = "pcbasm-paste-volume-dataset"
-
-        calibration, error = parse_calibration(payload)
-
-        assert calibration is None
-        assert error is not None
-
     @pytest.mark.parametrize(
         "section", [None, "conditions", "detection", "model", "source", "diagnostics"]
     )
@@ -107,24 +98,6 @@ class TestParseCalibration:
         payload = _document()
         target = payload if section is None else payload[section]
         target["surprise"] = 1
-
-        calibration, error = parse_calibration(payload)
-
-        assert calibration is None
-        assert error is not None
-
-    def test_rejects_an_int_where_a_float_belongs(self):
-        payload = _document()
-        payload["model"]["cubic_ul_per_mm3"] = 1
-
-        calibration, error = parse_calibration(payload)
-
-        assert calibration is None
-        assert error is not None
-
-    def test_rejects_a_non_finite_coefficient(self):
-        payload = _document()
-        payload["model"]["cubic_ul_per_mm3"] = float("nan")
 
         calibration, error = parse_calibration(payload)
 
@@ -156,27 +129,38 @@ class TestParseCalibration:
         assert error is not None
         assert key in error
 
-    def test_rejects_a_detection_section_that_is_not_an_object(self):
+    @pytest.mark.parametrize(
+        "mutate",
+        [
+            pytest.param(
+                lambda doc: doc.update(kind="pcbasm-paste-volume-dataset"),
+                id="foreign-kind",
+            ),
+            pytest.param(
+                lambda doc: doc["model"].update(cubic_ul_per_mm3=1),
+                id="int-for-float",
+            ),
+            pytest.param(
+                lambda doc: doc["model"].update(cubic_ul_per_mm3=float("nan")),
+                id="non-finite-coefficient",
+            ),
+            pytest.param(
+                lambda doc: doc.update(detection={"kind": "diameter_otsu_v1"}),
+                id="incomplete-detection-section",
+            ),
+            pytest.param(
+                lambda doc: doc["detection"].update(open_kernel_px=4),
+                id="invalid-detection-spec",
+            ),
+            pytest.param(
+                lambda doc: doc["model"].update(diameter_min_mm=2.0),
+                id="inverted-model-range",
+            ),
+        ],
+    )
+    def test_rejects_invalid_document_values(self, mutate):
         payload = _document()
-        payload["detection"] = {"kind": "diameter_otsu_v1"}
-
-        calibration, error = parse_calibration(payload)
-
-        assert calibration is None
-        assert error is not None
-
-    def test_rejects_an_invalid_detection_spec(self):
-        payload = _document()
-        payload["detection"]["open_kernel_px"] = 4
-
-        calibration, error = parse_calibration(payload)
-
-        assert calibration is None
-        assert error is not None
-
-    def test_rejects_an_inverted_model_range(self):
-        payload = _document()
-        payload["model"]["diameter_min_mm"] = 2.0
+        mutate(payload)
 
         calibration, error = parse_calibration(payload)
 

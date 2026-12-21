@@ -266,6 +266,7 @@ class TestMachineSettingsApi:
 
         assert fields["solder.defaults.bead_width_factor"]["value"] is None
         assert fields["probe.lift_height"]["value"] is None
+        assert fields["alignment.refine_max_short_side"]["value"] is None
 
     def test_get_resolves_defaults_for_missing_keys(self, client: TestClient):
         """未記載キーは `value` が None でも `resolved` に実効値（既定値）が入る.
@@ -280,6 +281,9 @@ class TestMachineSettingsApi:
 
         assert fields["solder.defaults.bead_width_factor"]["resolved"] == 1.0
         assert fields["probe.lift_height"]["resolved"] == 1.0
+        assert fields["alignment.refine_max_short_side"]["resolved"] == pytest.approx(
+            0.4
+        )
         # 記載があるキーは書かれている値がそのまま実効値
         assert fields["solder.motion.max_fill_speed"]["resolved"] == 0.8
         assert fields["solder.defaults.paste_height"]["resolved"] == "auto"
@@ -368,6 +372,10 @@ class TestMachineSettingsApi:
         calibration = fields["solder.volume_correction.calibration_file"]
         assert calibration["clearable"] is True
         assert fields["solder.nozzle.cap.position"]["value_type"] == ("float_triple")
+        threshold = fields["alignment.refine_max_short_side"]
+        assert threshold["label"] == "逐次位置合わせ対象の最大短辺"
+        assert threshold["value_type"] == "float"
+        assert threshold["unit"] == "mm"
 
     def test_get_returns_reference_point_offset_pairs(self, client: TestClient):
         fields = {
@@ -391,22 +399,7 @@ class TestMachineSettingsApi:
 
 
 class TestPadAlignRegionSettingsApi:
-    """重複領域の寸法と overlap を GET / PUT できる."""
-
-    def test_get_reports_unset_refinement_threshold_with_resolved_default(
-        self, client: TestClient
-    ):
-        fields = {
-            field["key"]: field
-            for field in client.get("/api/machine_config").json()["fields"]
-        }
-
-        threshold = fields["alignment.refine_max_short_side"]
-        assert threshold["label"] == "逐次位置合わせ対象の最大短辺"
-        assert threshold["value_type"] == "float"
-        assert threshold["unit"] == "mm"
-        assert threshold["value"] is None
-        assert threshold["resolved"] == pytest.approx(0.4)
+    """逐次位置合わせ対象の最大短辺を 0.0 で無効化できる."""
 
     def test_put_zero_disables_refinement_and_persists_value(
         self, client: TestClient, config_dir: Path

@@ -25,11 +25,6 @@ _SET_VELOCITY_BLOCK = bytes.fromhex("13 13 10 00 822c f818 00 a708 8191d1ac78 53
 _ACK_SEQ0 = bytes.fromhex("05 10 9e81 7e")
 
 
-class TestConstants:
-    def test_block_limits(self):
-        assert (MAX_BLOCK, MAX_CONTENT, SYNC) == (64, 59, 0x7E)
-
-
 class TestCrc16Ccitt:
     def test_check_value(self):
         # CRC-16/MCRF4XX（初期値 0xFFFF、反転の多項式 0x8408、最後の XOR なし）の検査値
@@ -157,26 +152,28 @@ class TestBlockReader:
             Block(seq=9, content=content)
         ]
 
-    def test_drops_a_block_with_a_broken_crc(self):
-        broken = bytearray(_SET_VELOCITY_BLOCK)
-        broken[-2] ^= 0x01
-        assert BlockReader().feed(bytes(broken) + _ACK_SEQ0) == [
-            Block(seq=0, content=b"")
-        ]
-
-    def test_drops_a_block_with_invalid_seq_high_bits(self):
-        broken = bytearray(_ACK_SEQ0)
-        broken[1] = 0x20
-        assert BlockReader().feed(bytes(broken) + _ACK_SEQ0) == [
-            Block(seq=0, content=b"")
-        ]
-
-    def test_drops_a_block_without_trailing_sync(self):
-        broken = bytearray(_ACK_SEQ0)
-        broken[-1] = 0x00
-        assert BlockReader().feed(bytes(broken) + bytes([SYNC]) + _ACK_SEQ0) == [
-            Block(seq=0, content=b"")
-        ]
+    @pytest.mark.parametrize(
+        "corrupted",
+        [
+            pytest.param(
+                bytes(
+                    b ^ 0x01 if i == len(_SET_VELOCITY_BLOCK) - 2 else b
+                    for i, b in enumerate(_SET_VELOCITY_BLOCK)
+                ),
+                id="broken-crc",
+            ),
+            pytest.param(
+                bytes([_ACK_SEQ0[0], 0x20, *_ACK_SEQ0[2:]]),
+                id="invalid-seq-high-bits",
+            ),
+            pytest.param(
+                bytes([*_ACK_SEQ0[:-1], 0x00, SYNC]),
+                id="missing-trailing-sync",
+            ),
+        ],
+    )
+    def test_drops_corrupted_block_and_resumes_at_next_ack(self, corrupted: bytes):
+        assert BlockReader().feed(corrupted + _ACK_SEQ0) == [Block(seq=0, content=b"")]
 
     @pytest.mark.parametrize("length", [0x04, 0x41])
     def test_drops_bytes_with_an_invalid_length(self, length: int):

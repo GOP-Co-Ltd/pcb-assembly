@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import attrs
 
@@ -24,7 +24,8 @@ from pcbasm.align import (
 )
 from pcbasm.board import Layer, Pad
 from pcbasm.geometry import Point2d, Shift, Transform, sort_by_nearest
-from pcbasm.hal import Camera, Speed, XYZStage
+from pcbasm.hal import Speed, XYZStage
+from pcbasm.vision import Image
 from web.api.jobs.runtime.catalog import JobCatalog, JobDefinition
 from web.api.jobs.runtime.context import JobContext
 from web.api.jobs.runtime.record import JobResult
@@ -59,31 +60,11 @@ def _pad_renderer(
     )
 
 
-def _stream_labeled_frames(
-    ctx: JobContext,
-    camera: Camera,
-    label: str,
-) -> None:
-    """ラベル付きフレームを ctx.result_display_sec 秒間プレビューへ配信する（0 でも 1 枚は出す）."""
-    crop_size = ctx.machine.camera.crop.size
+def _stream_frames(ctx: JobContext, render_frame: Callable[[], Image]) -> None:
+    """描画したフレームを ctx.result_display_sec 秒間プレビューへ配信する（0 でも 1 枚は出す）."""
     deadline = time.monotonic() + ctx.result_display_sec
     while True:
-        ctx.frame(render_label(camera.capture(), crop_size, label))
-        ctx.checkpoint()
-        if time.monotonic() >= deadline:
-            return
-
-
-def _stream_pad_result(
-    ctx: JobContext,
-    camera: Camera,
-    renderer: PadResultRenderer,
-    lines: list[str],
-) -> None:
-    """Pad 照合結果 overlay を ctx.result_display_sec 秒間プレビューへ配信する（0 でも 1 枚は出す）."""
-    deadline = time.monotonic() + ctx.result_display_sec
-    while True:
-        ctx.frame(renderer.render(camera.capture(), lines))
+        ctx.frame(render_frame())
         ctx.checkpoint()
         if time.monotonic() >= deadline:
             return
@@ -98,6 +79,7 @@ def _run_board_tour(ctx: JobContext) -> JobResult:
         board_transform = board_frame.board_transform
 
         # 四隅巡回（左上に戻る 5 点）
+        crop_size = ctx.machine.camera.crop.size
         corners = [
             *board_corners(board_frame.board.outline),
             ("Top-Left", Point2d(0.0, 0.0)),
@@ -110,7 +92,10 @@ def _run_board_tour(ctx: JobContext) -> JobResult:
                 f"Machine({machine_pt.x:.3f}, {machine_pt.y:.3f})"
             )
             move_to(klipper, stage, machine_pt)
-            _stream_labeled_frames(ctx, camera, f"Corner: {name}")
+            label = f"Corner: {name}"
+            _stream_frames(
+                ctx, lambda text=label: render_label(camera.capture(), crop_size, text)
+            )
 
         top_pads = [pad for pad in board_frame.board.pads if pad.layer == Layer.TOP]
         session = RegionAlignmentSession(
@@ -136,7 +121,7 @@ def _run_board_tour(ctx: JobContext) -> JobResult:
                     stage.get_position().to2d(),
                 )
                 lines = [f"Region {region.index + 1}/{len(regions)}", "FAILED"]
-                _stream_pad_result(ctx, camera, renderer, lines)
+                _stream_frames(ctx, lambda: renderer.render(camera.capture(), lines))
 
         correction = align_regions(session, regions, on_event=on_event)
 
@@ -165,7 +150,10 @@ def _run_board_tour(ctx: JobContext) -> JobResult:
             move_to(klipper, stage, target, speed=Speed.rate(0.5))
             renderer = _pad_renderer(session, renderer_projector, [pad], target)
             lines = [f"{pad.designator}.{pad.pad_number} {index + 1}/{len(entries)}"]
-            _stream_pad_result(ctx, camera, renderer, lines)
+            _stream_frames(
+                ctx,
+                lambda r=renderer, ls=lines: r.render(camera.capture(), ls),
+            )
         correction = attrs.evolve(correction, refinements=tuple(refinements))
 
         # board 原点へ戻して終了

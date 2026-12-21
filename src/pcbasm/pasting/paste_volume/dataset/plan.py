@@ -132,6 +132,24 @@ class DotGridSpec:
             self.volume_min_ul, self.volume_max_ul, self.volume_divisions
         )
 
+    def validate_min_rotations(
+        self,
+        *,
+        rotations_per_ul: float,
+        min_rotations: float = MIN_COMMANDED_ROTATIONS,
+    ) -> str | None:
+        """最小の指令吐出量が意味のある回転数になるかを検証する."""
+        if not is_finite_number(rotations_per_ul) or rotations_per_ul <= 0:
+            return f"rotations_per_ulは正の有限値が必要です: {rotations_per_ul!r}"
+        rotations = self.volume_min_ul * rotations_per_ul
+        if rotations < min_rotations:
+            return (
+                f"吐出量の下限 {self.volume_min_ul:g} uL は指令回転数 "
+                f"{rotations:.4f} rev で、最小 {min_rotations:g} rev を下回ります"
+                "（下限を上げるか吐出量キャリブレーションを見直してください）"
+            )
+        return None
+
 
 @attrs.frozen
 class DotCell:
@@ -195,6 +213,46 @@ class DotGridPlan:
         """撮影対象セル（塗布サンプルと blank を index 昇順に並べたもの）."""
         merged: list[DotTarget] = [*self.cells, *self.blanks]
         return tuple(sorted(merged, key=lambda target: target.index))
+
+    def validate_capture_reach(
+        self,
+        views: Sequence[DatasetView],
+        *,
+        board_to_stage: Transform,
+        limits: Limits,
+    ) -> str | None:
+        """全（セル × view）の撮影目標がステージ可動域に入るかを検証する."""
+        for target in self.targets:
+            machine = board_to_stage.apply(target.center)
+            for view in views:
+                error = _reach_error(
+                    machine.x + view.offset_x_mm,
+                    machine.y + view.offset_y_mm,
+                    limits,
+                    label=f"sample {target.index} view {view.number} の撮影位置",
+                )
+                if error is not None:
+                    return error
+        return None
+
+    def validate_dispense_reach(
+        self,
+        *,
+        board_to_machine: Transform,
+        limits: Limits,
+    ) -> str | None:
+        """全塗布セルのノズル目標がステージ可動域に入るかを検証する.
+
+        塗布目標は撮影目標から toolhead offset ぶんずれるので、撮影の可動域検証
+        （:meth:`validate_capture_reach`）とは別に見る必要がある。
+        """
+        for cell in self.cells:
+            label = f"sample {cell.index} の塗布位置"
+            machine = board_to_machine.apply(cell.center)
+            error = _reach_error(machine.x, machine.y, limits, label=label)
+            if error is not None:
+                return error
+        return None
 
 
 @attrs.frozen
@@ -420,25 +478,6 @@ def plan_views(
     return tuple(views), None
 
 
-def validate_min_rotations(
-    spec: DotGridSpec,
-    *,
-    rotations_per_ul: float,
-    min_rotations: float = MIN_COMMANDED_ROTATIONS,
-) -> str | None:
-    """最小の指令吐出量が意味のある回転数になるかを検証する."""
-    if not is_finite_number(rotations_per_ul) or rotations_per_ul <= 0:
-        return f"rotations_per_ulは正の有限値が必要です: {rotations_per_ul!r}"
-    rotations = spec.volume_min_ul * rotations_per_ul
-    if rotations < min_rotations:
-        return (
-            f"吐出量の下限 {spec.volume_min_ul:g} uL は指令回転数 "
-            f"{rotations:.4f} rev で、最小 {min_rotations:g} rev を下回ります"
-            "（下限を上げるか吐出量キャリブレーションを見直してください）"
-        )
-    return None
-
-
 def validate_crop_in_frame(
     views: Sequence[DatasetView],
     *,
@@ -465,48 +504,6 @@ def validate_crop_in_frame(
             f"camera frame {resolution} に収まりません"
             f"（必要 {required:.1f} px > 使用可 {available:.1f} px）"
         )
-    return None
-
-
-def validate_capture_reach(
-    plan: DotGridPlan,
-    views: Sequence[DatasetView],
-    *,
-    board_to_stage: Transform,
-    limits: Limits,
-) -> str | None:
-    """全（セル × view）の撮影目標がステージ可動域に入るかを検証する."""
-    for target in plan.targets:
-        machine = board_to_stage.apply(target.center)
-        for view in views:
-            error = _reach_error(
-                machine.x + view.offset_x_mm,
-                machine.y + view.offset_y_mm,
-                limits,
-                label=f"sample {target.index} view {view.number} の撮影位置",
-            )
-            if error is not None:
-                return error
-    return None
-
-
-def validate_dispense_reach(
-    plan: DotGridPlan,
-    *,
-    board_to_machine: Transform,
-    limits: Limits,
-) -> str | None:
-    """全塗布セルのノズル目標がステージ可動域に入るかを検証する.
-
-    塗布目標は撮影目標から toolhead offset ぶんずれるので、撮影の可動域検証
-    （:func:`validate_capture_reach`）とは別に見る必要がある。
-    """
-    for cell in plan.cells:
-        label = f"sample {cell.index} の塗布位置"
-        machine = board_to_machine.apply(cell.center)
-        error = _reach_error(machine.x, machine.y, limits, label=label)
-        if error is not None:
-            return error
     return None
 
 

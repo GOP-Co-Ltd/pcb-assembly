@@ -109,11 +109,15 @@ class MoonrakerKlipper(KlipperClient):
             timeout: 送信ごとの指定が無いときと、問い合わせの timeout 秒数（None は無制限）
             journal: 送信ブロックを書くジャーナル（None は書かない）
         """
-        connection = copy.copy(self)
-        connection._timeout = timeout
-        connection._journal = journal
-        connection._config = None
-        return connection
+        return copy.copy(self)._rebind(timeout=timeout, journal=journal)
+
+    def _rebind(
+        self, *, timeout: float | None, journal: GCodeJournal | None
+    ) -> MoonrakerKlipper:
+        self._timeout = timeout
+        self._journal = journal
+        self._config = None
+        return self
 
     @override
     def send_gcode(

@@ -392,11 +392,15 @@ class _Section:
     """終わっていない区間."""
 
     def __init__(self, quiet: bool, first: float) -> None:
-        self.quiet = quiet
+        self._quiet = quiet
         self._first = first
         self._last = first
         self._low = math.inf
         self._high = -math.inf
+
+    @property
+    def quiet(self) -> bool:
+        return self._quiet
 
     def add(self, grams: Sequence[float], last: float) -> None:
         self._last = last
@@ -404,7 +408,7 @@ class _Section:
         self._high = max(self._high, *grams)
 
     def finish(self) -> LoadSection:
-        return LoadSection(self.quiet, self._last - self._first, self._low, self._high)
+        return LoadSection(self._quiet, self._last - self._first, self._low, self._high)
 
 
 class LoadCell:

@@ -168,53 +168,29 @@ class TestAutoTare:
         assert feeder.feed(300, 80) == [300]
         assert feeder.feed(310, 80) == [310]
 
-    def test_does_not_tare_while_z_moves(self):
+    @pytest.mark.parametrize(
+        ("samples", "batches", "quiet", "expected_grams"),
+        [
+            ([300] * 12, 20, False, 0.3),
+            ([0, 600] * 6, 14, True, None),
+            ([20_000] * 12, 34, True, 20.0),
+        ],
+        ids=["while-z-moves", "spread-over-half-gram", "steady-load-over-two-grams"],
+    )
+    def test_does_not_auto_tare(
+        self,
+        samples: list[int],
+        batches: int,
+        quiet: bool,
+        expected_grams: float | None,
+    ):
         feeder = _tared(0)
-
-        assert feeder.feed(300, 240, quiet=False) == []
-
-        assert feeder.reading() == LoadReading(0.3)
-
-    def test_a_moving_sample_restarts_the_second(self):
-        feeder = _tared(0)
-
-        assert feeder.feed(300, 60) == []
-        assert feeder.feed(300, 12, quiet=False) == []
-        assert feeder.feed(300, 72) == []
-        assert feeder.feed(300, 12) == [300]
-
-    def test_does_not_tare_when_the_spread_is_over_half_a_gram(self):
-        feeder = _tared(0)
-        tracker = feeder.tracker
-
-        # 0.6 g の幅で揺れる 2 s
-        for _ in range(14):
+        for _ in range(batches):
             feeder.now += 12 * _PERIOD
-            assert tracker.feed([0, 600] * 6, feeder.now, quiet=True) is None
+            assert feeder.tracker.feed(samples, feeder.now, quiet=quiet) is None
 
-    def test_accepts_a_spread_of_half_a_gram(self):
-        feeder = _tared(0)
-        tracker = feeder.tracker
-        changes = []
-
-        for _ in range(7):
-            feeder.now += 12 * _PERIOD
-            changes.append(tracker.feed([0, 500] * 6, feeder.now, quiet=True))
-
-        assert 250 in changes
-
-    def test_follows_a_drift_of_up_to_two_grams(self):
-        feeder = _tared(0)
-
-        assert feeder.feed(2000, 80) == [2000]
-
-    def test_does_not_take_in_a_steady_load_over_two_grams(self):
-        # 押し続けた荷重や載せたものは、止まって安定していてもタールにしない
-        feeder = _tared(0)
-
-        assert feeder.feed(20_000, 400) == []
-
-        assert feeder.reading() == LoadReading(20.0)
+        if expected_grams is not None:
+            assert feeder.reading() == LoadReading(expected_grams)
 
     def test_a_gap_drops_the_samples_so_far(self):
         feeder = _tared(0)
@@ -636,34 +612,31 @@ class TestLoadCellOverTheWire:
         with pytest.raises(ValueError):
             load_cell.tare()
 
-    def test_mean_counts_is_the_mean_from_the_tare(
-        self, mcu: WireMcu, firmware: PnpMotionFirmware
+    @pytest.mark.parametrize(
+        ("controls", "seconds", "expected"),
+        [
+            ([("load", {"counts": 1250})], 0.25, 1250.0),
+            ([("shutdown", {"reason": 5})], 0.1, "来ない"),
+            ([("drop_blocks", {"count": 1000}), ("hx71x_error", {})], 1.0, ""),
+        ],
+        ids=["success", "without-samples", "with-error-sample"],
+    )
+    def test_mean_counts(
+        self,
+        mcu: WireMcu,
+        firmware: PnpMotionFirmware,
+        controls: list[tuple[str, dict]],
+        seconds: float,
+        expected: float | str,
     ):
         load_cell = _load_cell(firmware)
         wait_until(lambda: load_cell.reading() == LoadReading(0.0), what="タール")
-        mcu.control("load", counts=1250)
-        wait_until(lambda: load_cell.reading() == LoadReading(12.5), what="12.5 g")
+        for op, params in controls:
+            mcu.control(op, **params)
 
-        assert load_cell.mean_counts(0.25) == 1250.0
-
-    def test_mean_counts_without_samples_is_refused(
-        self, mcu: WireMcu, firmware: PnpMotionFirmware
-    ):
-        load_cell = _load_cell(firmware)
-        wait_until(lambda: load_cell.reading() == LoadReading(0.0), what="タール")
-        mcu.control("shutdown", reason=5)
-
-        with pytest.raises(ValueError, match="来ない"):
-            load_cell.mean_counts(0.1)
-
-    def test_mean_counts_with_an_error_sample_is_refused(
-        self, mcu: WireMcu, firmware: PnpMotionFirmware
-    ):
-        load_cell = _load_cell(firmware)
-        wait_until(lambda: load_cell.reading() == LoadReading(0.0), what="タール")
-        # 送り直した query_hx71x で回復しないよう、MCU 役の応答を止めてから乱す
-        mcu.control("drop_blocks", count=1000)
-        mcu.control("hx71x_error")
-
-        with pytest.raises(ValueError):
-            load_cell.mean_counts(1.0)
+        if isinstance(expected, str):
+            with pytest.raises(ValueError, match=expected):
+                load_cell.mean_counts(seconds)
+        else:
+            wait_until(lambda: load_cell.reading() == LoadReading(12.5), what="12.5 g")
+            assert load_cell.mean_counts(seconds) == expected

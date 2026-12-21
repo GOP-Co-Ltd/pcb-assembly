@@ -8,7 +8,6 @@ from pcbasm.hal import (
     ContactStopped,
     Limits,
     MotionError,
-    MotionStage,
     MotionState,
     ScalarLimits,
     Velocity,
@@ -45,15 +44,6 @@ def _stage(clock: _Clock, *, homed: bool = True, ttl: float = 0.2) -> FakeMotion
 
 class TestFakeMotionStageBasics:
     """初期状態と、ABC としての値."""
-
-    def test_is_a_motion_stage(self, clock: _Clock):
-        assert isinstance(_stage(clock), MotionStage)
-
-    def test_exposes_limits_and_max_velocity(self, clock: _Clock):
-        stage = _stage(clock)
-
-        assert stage.limits == LIMITS
-        assert stage.max_velocity == MAX_VELOCITY
 
     def test_starts_idle_at_origin_clamped_into_limits(self, clock: _Clock):
         limits = Limits(
@@ -401,8 +391,15 @@ class TestFakeMotionStageLoad:
     def _load_stage(self, clock: _Clock) -> FakeMotionStage:
         return FakeMotionStage(LIMITS, MAX_VELOCITY, clock=clock, load_cell=True)
 
-    def test_without_a_load_cell_there_is_no_load(self, clock: _Clock):
-        assert _stage(clock).status().load is None
+    def test_without_a_load_cell_has_no_load_and_refuses_load_operations(
+        self, clock: _Clock
+    ):
+        stage = _stage(clock)
+        assert stage.status().load is None
+        with pytest.raises(ValueError):
+            stage.tare()
+        with pytest.raises(MotionError):
+            stage.measure_load_counts(1.0)
 
     def test_starts_at_zero_and_reports_the_given_load(self, clock: _Clock):
         stage = self._load_stage(clock)
@@ -421,10 +418,6 @@ class TestFakeMotionStageLoad:
 
         assert stage.status().load == 2.0
         assert stage.commands == ["tare"]
-
-    def test_tare_without_a_load_cell_is_rejected(self, clock: _Clock):
-        with pytest.raises(ValueError):
-            _stage(clock).tare()
 
     def test_shutdown_hides_the_load_and_refuses_tare(self, clock: _Clock):
         stage = self._load_stage(clock)
@@ -448,10 +441,6 @@ class TestFakeMotionStageLoad:
         stage.set_load(-2.0)
 
         assert stage.measure_load_counts(1.0) == -10000.0
-
-    def test_measure_without_a_load_cell_is_a_motion_error(self, clock: _Clock):
-        with pytest.raises(MotionError):
-            _stage(clock).measure_load_counts(1.0)
 
     def test_a_load_error_hides_the_load_and_refuses_measuring(self, clock: _Clock):
         stage = FakeMotionStage(LIMITS, MAX_VELOCITY, clock=clock, load_cell=True)

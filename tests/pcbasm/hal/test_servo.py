@@ -715,19 +715,21 @@ class TestTweezerOpen:
         assert _moves_since(bus, sent) == []
         assert bus.position(OPEN_CLOSE) == position
 
-    def test_opening_is_zero_at_closed(self):
-        tweezer = _tweezer(_tweezer_bus(open_close_position=1000))
-
-        assert tweezer.opening() == 0.0
-
-    def test_opening_is_the_angle_from_closed(self):
+    @pytest.mark.parametrize(
+        ("open_by_deg", "expected_opening"),
+        [(None, 0.0), (10.0, 114 * 360 / 4096)],
+        ids=["at-closed", "after-open-by"],
+    )
+    def test_opening_is_the_angle_from_closed(
+        self, open_by_deg: float | None, expected_opening: float
+    ):
         bus = _tweezer_bus(open_close_position=1000)
         _hold(bus)
         tweezer = _tweezer(bus)
+        if open_by_deg is not None:
+            tweezer.open_by(open_by_deg)
 
-        tweezer.open_by(10.0)
-
-        assert tweezer.opening() == pytest.approx(114 * 360 / 4096)
+        assert tweezer.opening() == pytest.approx(expected_opening)
 
 
 class TestTweezerOpenTo:
@@ -764,9 +766,10 @@ class TestTweezerOpenTo:
     def test_open_fraction_is_the_place_between_closed_and_open(
         self, position: int, fraction: float
     ):
-        tweezer = _tweezer(_tweezer_bus(open_close_position=position))
+        bus = _tweezer_bus(open_close_position=position)
 
-        assert tweezer.open_fraction() == pytest.approx(fraction)
+        assert _tweezer(bus).open_fraction() == pytest.approx(fraction)
+        assert bus.commands == []
 
     @pytest.mark.parametrize(
         "command",
@@ -798,13 +801,6 @@ class TestTweezerOpenTo:
 
         assert tweezer.target_fraction() == 0.0
         assert tweezer.open_fraction() == pytest.approx(0.5)
-
-    def test_open_fraction_reads_without_sending(self):
-        bus = _tweezer_bus(open_close_position=1250)
-
-        _tweezer(bus).open_fraction()
-
-        assert bus.commands == []
 
 
 class TestTweezerReversed:
@@ -917,19 +913,30 @@ class TestFeetechBus:
             (2, _ADDR_ACC, _goal(0xD2, 0x04, speed)),
         ]
 
-    def test_step_writes_the_given_acceleration(
-        self, wire: _WireServo, feetech: FeetechBus
+    @pytest.mark.parametrize(
+        ("call", "expected_write"),
+        [
+            (
+                lambda bus: bus.step(1, 100, acceleration=50),
+                (1, _ADDR_ACC, bytes([50]) + _goal(0x64, 0x00)[1:]),
+            ),
+            (
+                lambda bus: bus.goto(2, 1234, acceleration=100),
+                (2, _ADDR_ACC, bytes([100]) + _goal(0xD2, 0x04)[1:]),
+            ),
+        ],
+        ids=["step", "goto"],
+    )
+    def test_writes_the_given_acceleration(
+        self,
+        wire: _WireServo,
+        feetech: FeetechBus,
+        call: Callable[[FeetechBus], None],
+        expected_write: tuple[int, int, bytes],
     ):
-        feetech.step(1, 100, acceleration=50)
+        call(feetech)
 
-        assert wire.writes() == [(1, _ADDR_ACC, bytes([50]) + _goal(0x64, 0x00)[1:])]
-
-    def test_goto_writes_the_given_acceleration(
-        self, wire: _WireServo, feetech: FeetechBus
-    ):
-        feetech.goto(2, 1234, acceleration=100)
-
-        assert wire.writes() == [(2, _ADDR_ACC, bytes([100]) + _goal(0xD2, 0x04)[1:])]
+        assert wire.writes() == [expected_write]
 
     @pytest.mark.parametrize("acceleration", [0, 255])
     def test_acceleration_outside_1_to_254_is_refused_without_sending(

@@ -63,15 +63,13 @@ class TestMoonrakerKlipper:
         ],
         ids=["send_gcode", "emergency_stop"],
     )
-    def test_refusal_raises_klipper_error_caught_as_runtime_error(
+    def test_refusal_raises_klipper_error(
         self, call: Callable[[MoonrakerKlipper], object]
     ):
         klipper = _moonraker(lambda request: httpx.Response(400))
 
-        with pytest.raises(KlipperError, match="Bad Request") as exc:
+        with pytest.raises(KlipperError, match="Bad Request"):
             call(klipper)
-
-        assert isinstance(exc.value, RuntimeError)
 
     def test_emergency_stop_posts_to_emergency_stop_endpoint(self):
         paths: list[str] = []

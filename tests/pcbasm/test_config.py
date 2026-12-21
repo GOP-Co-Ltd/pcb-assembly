@@ -151,15 +151,23 @@ class TestMachine:
         with pytest.raises(ConfigError, match="reference_point.offsets"):
             load_machine(path)
 
-    def test_reference_marker_tolerance_defaults_to_half_a_millimetre(self):
-        machine = load_machine(MINIMAL_MACHINE_TOML)
+    @pytest.mark.parametrize(
+        ("tolerance", "expected"),
+        [(None, 0.5), (0.8, 0.8)],
+        ids=["default", "explicit"],
+    )
+    def test_reference_marker_tolerance(
+        self, tmp_path, tolerance: float | None, expected: float
+    ):
+        path = (
+            MINIMAL_MACHINE_TOML
+            if tolerance is None
+            else _with_marker_tolerance(tmp_path, tolerance)
+        )
 
-        assert machine.reference_point.diameter_tolerance_mm == pytest.approx(0.5)
-
-    def test_reads_reference_marker_tolerance(self, tmp_path):
-        path = _with_marker_tolerance(tmp_path, 0.8)
-
-        assert load_machine(path).reference_point.diameter_tolerance_mm == 0.8
+        assert load_machine(
+            path
+        ).reference_point.diameter_tolerance_mm == pytest.approx(expected)
 
     @pytest.mark.parametrize("tolerance", [0.0, -0.5])
     def test_rejects_non_positive_reference_marker_tolerance(self, tmp_path, tolerance):
@@ -281,17 +289,30 @@ class TestMachine:
         with pytest.raises(ValueError, match=key):
             _solder(**{key: value})
 
-    def test_dispense_dynamics_boundary_values_are_accepted(self):
-        dispenser = _solder(overlap=0.0, boundary_margin=0.0)
-
-        assert dispenser.defaults.overlap == 0.0
-        assert dispenser.defaults.boundary_margin == 0.0
-
-    def test_negative_boundary_margin_is_accepted(self):
-        # 負の外周余白は pad 外形をはみ出して塗る指定
-        dispenser = _solder(boundary_margin=-0.2)
-
-        assert dispenser.defaults.boundary_margin == -0.2
+    @pytest.mark.parametrize(
+        ("overrides", "attribute", "expected"),
+        [
+            ({"overlap": 0.0}, "defaults.overlap", 0.0),
+            ({"boundary_margin": 0.0}, "defaults.boundary_margin", 0.0),
+            ({"boundary_margin": -0.2}, "defaults.boundary_margin", -0.2),
+            ({}, "motion.post_dispense_settle_seconds", 0.1),
+            ({}, "dispenser.dispense_offset_ul", 0.0),
+            ({"dispense_offset_ul": -0.01}, "dispenser.dispense_offset_ul", -0.01),
+            ({}, "defaults.micro_line_z_start", "auto"),
+            ({}, "defaults.micro_line_z_end", "start"),
+            ({"micro_line_z_end": "start"}, "defaults.micro_line_z_end", "start"),
+            ({"micro_line_z_end": "auto"}, "defaults.micro_line_z_end", "auto"),
+            ({"micro_line_z_end": 0.05}, "defaults.micro_line_z_end", 0.05),
+            ({"dispense_mode": "micro_line"}, "defaults.dispense_mode", "micro_line"),
+        ],
+    )
+    def test_solder_defaults_and_boundary_values(
+        self, overrides: dict[str, object], attribute: str, expected: object
+    ):
+        value = attrgetter(attribute)(_solder(**overrides))
+        assert value == (
+            pytest.approx(expected) if isinstance(expected, float) else expected
+        )
 
     def test_nozzle_outer_diameter_defaults_to_inner_diameter(self):
         nozzle = _solder(diameter=0.3).nozzle
@@ -302,15 +323,6 @@ class TestMachine:
     def test_nozzle_outer_diameter_smaller_than_inner_is_rejected(self):
         with pytest.raises(ValueError, match="outer_diameter"):
             _solder(diameter=0.3, outer_diameter=0.29)
-
-    def test_post_dispense_settle_defaults_to_a_tenth_of_a_second(self):
-        assert _solder().motion.post_dispense_settle_seconds == pytest.approx(0.1)
-
-    def test_dispense_offset_defaults_to_zero_and_may_be_negative(self):
-        assert _solder().dispenser.dispense_offset_ul == 0.0
-        assert _solder(dispense_offset_ul=-0.01).dispenser.dispense_offset_ul == (
-            pytest.approx(-0.01)
-        )
 
     def test_dispense_motion_joins_the_dispenser_and_the_motion(self):
         """Fill sequence の吐出の動きは [solder.dispenser] と [solder.motion] の値."""
@@ -327,21 +339,6 @@ class TestMachine:
             micro_line_settle_seconds=0.1,
             post_dispense_settle_seconds=0.1,
         )
-
-    def test_micro_line_start_defaults_to_auto_and_end_follows_it(self):
-        dispenser = _solder()
-
-        assert dispenser.defaults.micro_line_z_start == "auto"
-        assert dispenser.defaults.micro_line_z_end == "start"
-
-    @pytest.mark.parametrize("value", ["start", "auto", 0.05])
-    def test_micro_line_end_is_read_as_written(self, value):
-        assert _solder(micro_line_z_end=value).defaults.micro_line_z_end == value
-
-    def test_micro_line_mode_is_accepted(self):
-        dispenser = _solder(dispense_mode="micro_line")
-
-        assert dispenser.defaults.dispense_mode == "micro_line"
 
     def test_missing_required_section_is_a_config_error(self, tmp_path):
         source = (MINIMAL_MACHINE_TOML).read_text()
@@ -508,20 +505,25 @@ class TestAudio:
 class TestMachineAudio:
     """MachineConfig.audio の任意 [audio] section 読み込み（欠落は既定値）."""
 
-    def test_reads_audio_section(self, tmp_path: Path):
-        machine = _machine_with(
-            tmp_path, '[audio]\ndevice = "  hw:0,0  "\nvolume = 0.35\n'
-        )
-
-        assert machine.audio == AudioConfig(device="hw:0,0", volume=0.35)
-
-    def test_defaults_volume_when_omitted(self, tmp_path: Path):
-        machine = _machine_with(tmp_path, '[audio]\ndevice = "plughw:CARD=X,DEV=0"\n')
-
-        assert machine.audio == AudioConfig(device="plughw:CARD=X,DEV=0", volume=0.75)
-
-    def test_defaults_whole_config_when_section_is_absent(self):
-        assert load_machine(MINIMAL_MACHINE_TOML).audio == AudioConfig()
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected"),
+        [
+            ("", AudioConfig()),
+            (
+                '[audio]\ndevice = "  hw:0,0  "\nvolume = 0.35\n',
+                AudioConfig(device="hw:0,0", volume=0.35),
+            ),
+            (
+                '[audio]\ndevice = "plughw:CARD=X,DEV=0"\n',
+                AudioConfig(device="plughw:CARD=X,DEV=0", volume=0.75),
+            ),
+        ],
+        ids=["absent", "explicit", "default-volume"],
+    )
+    def test_reads_audio_section(
+        self, tmp_path: Path, toml_extra: str, expected: AudioConfig
+    ):
+        assert _machine_with(tmp_path, toml_extra).audio == expected
 
 
 class TestAlignmentRegionSettings:
@@ -628,39 +630,48 @@ class TestFlowCalibration:
         with pytest.raises(ValueError, match=key):
             VolumeCorrectionConfig(**{key: value})
 
-    def test_accepts_zero_settle_seconds_to_skip_the_wait(self):
-        assert VolumeCorrectionConfig(settle_seconds=0.0).settle_seconds == 0.0
-
-    def test_allows_doubling_or_halving_the_factor_by_default(self):
+    def test_defaults_and_zero_settle_boundary(self):
         assert VolumeCorrectionConfig().max_correction_scale == pytest.approx(2.0)
+        assert VolumeCorrectionConfig(settle_seconds=0.0).settle_seconds == 0.0
 
 
 class TestMachineSolderVolumeCorrection:
     """machine.toml の ``[solder.volume_correction]`` の読み込み."""
 
-    def test_defaults_when_the_section_is_absent(self, tmp_path):
-        machine = _machine_with(tmp_path, "")
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected", "enabled"),
+        [
+            ("", VolumeCorrectionConfig(), False),
+            (
+                "[solder.volume_correction]\n"
+                'calibration_file = "cal.paste-volume.json"\n'
+                "amount_ul = 0.15\n"
+                "crop_size_mm = 2.4\n"
+                "settle_seconds = 4.0\n"
+                "max_correction_scale = 1.5\n",
+                VolumeCorrectionConfig(
+                    calibration_file="cal.paste-volume.json",
+                    amount_ul=0.15,
+                    crop_size_mm=2.4,
+                    settle_seconds=4.0,
+                    max_correction_scale=1.5,
+                ),
+                True,
+            ),
+        ],
+        ids=["absent", "present"],
+    )
+    def test_reads_volume_correction_section(
+        self,
+        tmp_path: Path,
+        toml_extra: str,
+        expected: VolumeCorrectionConfig,
+        enabled: bool,
+    ):
+        flow = _machine_with(tmp_path, toml_extra).require_solder().volume_correction
 
-        assert machine.require_solder().volume_correction == VolumeCorrectionConfig()
-
-    def test_reads_the_section_when_present(self, tmp_path):
-        machine = _machine_with(
-            tmp_path,
-            "[solder.volume_correction]\n"
-            'calibration_file = "cal.paste-volume.json"\n'
-            "amount_ul = 0.15\n"
-            "crop_size_mm = 2.4\n"
-            "settle_seconds = 4.0\n"
-            "max_correction_scale = 1.5\n",
-        )
-        flow = machine.require_solder().volume_correction
-
-        assert flow.calibration_file == "cal.paste-volume.json"
-        assert flow.amount_ul == pytest.approx(0.15)
-        assert flow.crop_size_mm == pytest.approx(2.4)
-        assert flow.settle_seconds == pytest.approx(4.0)
-        assert flow.max_correction_scale == pytest.approx(1.5)
-        assert flow.enabled is True
+        assert flow == expected
+        assert flow.enabled is enabled
 
 
 class TestUnknownKeys:
@@ -772,16 +783,19 @@ class TestNozzleClean:
         with pytest.raises(ValueError, match=key):
             NozzleCleanConfig(position=Point3d(**coordinates))
 
-    @pytest.mark.parametrize("passes", [0, 1])
-    def test_accepts_zero_and_one_pass(self, passes):
-        """こすり回数 0 はこすり無効として受理する."""
-        assert NozzleCleanConfig(passes=passes).passes == passes
-
-    def test_accepts_zero_for_optional_steps(self):
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("passes", 0),
+            ("passes", 1),
+            ("press_depth", 0.0),
+            ("purge_ul", 0.0),
+            ("stroke", 0.0),
+        ],
+    )
+    def test_accepts_zero_and_minimum_step_values(self, key, value):
         """0 は「その工程を行わない」を意味するので受理する."""
-        assert NozzleCleanConfig(press_depth=0.0).press_depth == 0.0
-        assert NozzleCleanConfig(purge_ul=0.0).purge_ul == 0.0
-        assert NozzleCleanConfig(stroke=0.0).stroke == 0.0
+        assert getattr(NozzleCleanConfig(**{key: value}), key) == value
 
 
 class TestProbe:
@@ -811,15 +825,18 @@ class TestProbe:
 class TestMachineSettle:
     """`[settle]`: 装置の静定待ち（セクションごと省略可）."""
 
-    def test_defaults_whole_section_when_absent(self):
-        machine = load_machine(MINIMAL_MACHINE_TOML)
-
-        assert machine.settle == SettleConfig()
-
-    def test_reads_section(self, tmp_path):
-        machine = _machine_with(tmp_path, "[settle]\nmove_sec = 0.8\nprobe_sec = 0.2\n")
-
-        assert machine.settle == SettleConfig(move_sec=0.8, probe_sec=0.2)
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected"),
+        [
+            ("", SettleConfig()),
+            ("[settle]\nmove_sec = 0.8\nprobe_sec = 0.2\n", SettleConfig(0.8, 0.2)),
+        ],
+        ids=["absent", "explicit"],
+    )
+    def test_reads_section(
+        self, tmp_path: Path, toml_extra: str, expected: SettleConfig
+    ):
+        assert _machine_with(tmp_path, toml_extra).settle == expected
 
     def test_accepts_zero(self):
         assert SettleConfig(move_sec=0.0, probe_sec=0.0).move_sec == 0.0
@@ -835,21 +852,25 @@ class TestMachineSettle:
 class TestMachineTact:
     """`[solder.tact]`: 塗布の所要時間の予測（セクションごと省略可。速度は printer.cfg から読む）."""
 
-    def test_defaults_whole_section_when_absent(self):
-        solder = load_machine(MINIMAL_MACHINE_TOML).require_solder()
-
-        assert solder.tact == TactConfig()
-
-    def test_reads_the_values(self, tmp_path):
-        machine = _machine_with(
-            tmp_path,
-            "[solder.tact]\nfixed_sec = 60.0\nprobe_point_sec = 3.0\n"
-            "capture_sec = 0.4\nalign_passes = 2.0\n",
-        )
-
-        assert machine.require_solder().tact == TactConfig(
-            fixed_sec=60.0, probe_point_sec=3.0, capture_sec=0.4, align_passes=2.0
-        )
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected"),
+        [
+            ("", TactConfig()),
+            (
+                "[solder.tact]\nfixed_sec = 60.0\nprobe_point_sec = 3.0\n"
+                "capture_sec = 0.4\nalign_passes = 2.0\n",
+                TactConfig(
+                    fixed_sec=60.0,
+                    probe_point_sec=3.0,
+                    capture_sec=0.4,
+                    align_passes=2.0,
+                ),
+            ),
+        ],
+        ids=["absent", "explicit"],
+    )
+    def test_reads_section(self, tmp_path: Path, toml_extra: str, expected: TactConfig):
+        assert _machine_with(tmp_path, toml_extra).require_solder().tact == expected
 
     @pytest.mark.parametrize("key", ["travel_speed", "setup_sec"])
     def test_retired_keys_are_unknown(self, tmp_path, key):
@@ -879,19 +900,21 @@ class TestMachineTact:
 class TestMachineDetection:
     """`[detection]`: 統計検出のサンプリング（セクションごと省略可）."""
 
-    def test_defaults_whole_section_when_absent(self):
-        machine = load_machine(MINIMAL_MACHINE_TOML)
-
-        assert machine.detection == DetectionConfig()
-
-    def test_reads_section(self, tmp_path):
-        machine = _machine_with(
-            tmp_path, "[detection]\nsample_count = 20\nminimum_sample_count = 8\n"
-        )
-
-        assert machine.detection == DetectionConfig(
-            sample_count=20, minimum_sample_count=8
-        )
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected"),
+        [
+            ("", DetectionConfig()),
+            (
+                "[detection]\nsample_count = 20\nminimum_sample_count = 8\n",
+                DetectionConfig(sample_count=20, minimum_sample_count=8),
+            ),
+        ],
+        ids=["absent", "explicit"],
+    )
+    def test_reads_section(
+        self, tmp_path: Path, toml_extra: str, expected: DetectionConfig
+    ):
+        assert _machine_with(tmp_path, toml_extra).detection == expected
 
     @pytest.mark.parametrize(
         ("key", "value"),

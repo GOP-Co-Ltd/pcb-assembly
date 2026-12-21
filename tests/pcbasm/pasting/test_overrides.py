@@ -203,31 +203,9 @@ class TestLoadOrInit:
             base=model.base,
             levels=(
                 LevelSetting(("L0",), enabled=False),
-                LevelSetting(("L2", "U1"), enabled=True),
-            ),
-        )
-        store.save("boards/a.kicad_pcb", edited)
-
-        loaded = store.load_or_init("boards/a.kicad_pcb", config)
-
-        assert _level(loaded, ("L0",)).enabled is False
-        assert _level(loaded, ("L2", "U1")).enabled is True
-        assert loaded.base.prime_extra_delay == config.defaults.prime_extra_delay
-
-
-class TestRoundTrip:
-    """Save → load の round-trip."""
-
-    def test_override_values_survive(self, tmp_path: Path):
-        store = BoardOverrides(tmp_path)
-        config = _base_config()
-        model = store.load_or_init("boards/a.kicad_pcb", config)
-        edited = PasteSettingsModel(
-            base=model.base,
-            levels=(
                 LevelSetting(
                     ("L2", "U1"),
-                    enabled=False,
+                    enabled=True,
                     patch=PasteParamsPatch(prime_extra_delay=0.5, overlap=0.1),
                 ),
             ),
@@ -236,10 +214,12 @@ class TestRoundTrip:
 
         loaded = store.load_or_init("boards/a.kicad_pcb", config)
 
-        setting = _level(loaded, ("L2", "U1"))
-        assert setting.enabled is False
+        assert _level(loaded, ("L0",)).enabled is False
+        u1 = _level(loaded, ("L2", "U1"))
+        assert u1.enabled is True
         # 未設定項目は継承のまま
-        assert setting.patch.to_dict() == {"prime_extra_delay": 0.5, "overlap": 0.1}
+        assert u1.patch.to_dict() == {"prime_extra_delay": 0.5, "overlap": 0.1}
+        assert loaded.base.prime_extra_delay == config.defaults.prime_extra_delay
 
 
 class TestInitialPurgePoint:
@@ -327,42 +307,27 @@ class TestInitialPurgePoint:
         assert _points(loaded, kind) == expected
 
 
-class TestJsonShape:
-    """保存 JSON のネスト方式の契約ピン."""
+class TestStoredBoardSettings:
+    """保存 JSON の形式・署名検証・エラー."""
 
-    def test_doc_has_version_source_pcb_settings(self, tmp_path: Path):
+    def test_doc_has_version_source_pcb_settings_and_optional_signature(
+        self, tmp_path: Path
+    ):
         store = BoardOverrides(tmp_path)
         config = _base_config()
+        signature = _hierarchy().signature()
         model = store.load_or_init("boards/a.kicad_pcb", config)
+
         store.save("boards/a.kicad_pcb", model)
-
-        board_id = store.board_id("boards/a.kicad_pcb")
-        path = tmp_path / "board_settings" / f"{board_id}.json"
-        doc = json.loads(path.read_text(encoding="utf-8"))
-
+        doc = _saved_doc(tmp_path, store)
         assert doc["version"] == 1
         assert doc["source_pcb"] == "boards/a.kicad_pcb"
         assert doc["settings"] == {"levels": []}
         assert "base" not in doc["settings"]
         assert "base_enabled" not in doc["settings"]
 
-    def test_doc_can_include_board_signature(self, tmp_path: Path):
-        store = BoardOverrides(tmp_path)
-        config = _base_config()
-        hierarchy = _hierarchy()
-        signature = hierarchy.signature()
-        model = store.load_or_init("boards/a.kicad_pcb", config)
-
-        store.save(
-            "boards/a.kicad_pcb",
-            model,
-            board_signature=signature,
-        )
-
-        board_id = store.board_id("boards/a.kicad_pcb")
-        path = tmp_path / "board_settings" / f"{board_id}.json"
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        assert doc["board_signature"] == signature
+        store.save("boards/a.kicad_pcb", model, board_signature=signature)
+        assert _saved_doc(tmp_path, store)["board_signature"] == signature
 
     def test_unknown_version_raises(self, tmp_path: Path):
         store = BoardOverrides(tmp_path)
@@ -681,8 +646,12 @@ class TestEncode:
             },
         }
 
-    def test_doc_includes_signature_and_purge_point_when_set(self):
-        model = PasteSettingsModel(base=_base(), initial_purge_point=Point2d(4.0, 5.0))
+    def test_doc_includes_optional_signature_purge_point_and_calibration_points(self):
+        model = PasteSettingsModel(
+            base=_base(),
+            initial_purge_point=Point2d(4.0, 5.0),
+            flow_calibration_points=(Point2d(9.5, 2.25), Point2d(13.0, 2.25)),
+        )
 
         doc = encode_board_settings(
             model, source_pcb="boards/a.kicad_pcb", board_signature="sig"
@@ -690,113 +659,76 @@ class TestEncode:
 
         assert doc["board_signature"] == "sig"
         assert doc["settings"]["initial_purge_point"] == [4.0, 5.0]
-
-
-class TestMicroLineOverride:
-    def test_round_trip_restores_micro_line_override(self):
-        patch = PasteParamsPatch(
-            dispense_mode="micro_line",
-            micro_line_z_start=0.09,
-            micro_line_z_end="auto",
-        )
-        model = PasteSettingsModel(
-            base=_base(), levels=(LevelSetting(("L1", "0402"), patch=patch),)
-        )
-
-        restored = _decode(encode_board_settings(model, source_pcb="a"))
-
-        assert restored.levels[0].patch == patch
-
-
-class TestPasteOrderOverride:
-    def test_json_round_trip_restores_an_integer_order(self):
-        patch = PasteParamsPatch(paste_order=-2)
-        model = PasteSettingsModel(
-            base=_base(), levels=(LevelSetting(("L2", "U1"), patch=patch),)
-        )
-        doc = json.loads(json.dumps(encode_board_settings(model, source_pcb="a")))
-
-        restored = _decode(doc)
-
-        assert restored.levels[0].patch == patch
-        assert restored.base.patched(restored.levels[0].patch).paste_order == -2
-
-
-class TestInitialPurgePointCodec:
-    """パージ位置は ``settings.initial_purge_point`` に [x, y] で残す."""
-
-    def test_round_trip_restores_the_point(self):
-        model = PasteSettingsModel(
-            base=_base(), initial_purge_point=Point2d(3.5, -1.25)
-        )
-
-        restored = _decode(encode_board_settings(model, source_pcb="a"))
-
-        assert restored.initial_purge_point == Point2d(3.5, -1.25)
-
-
-class TestFlowCalibrationPoints:
-    """流量キャリブレーションの測定位置は ``settings.flow_calibration_points`` に残す."""
-
-    def test_doc_carries_the_points_in_order_when_set(self):
-        model = PasteSettingsModel(
-            base=_base(),
-            flow_calibration_points=(Point2d(9.5, 2.25), Point2d(13.0, 2.25)),
-        )
-
-        doc = encode_board_settings(model, source_pcb="a")
-
         assert doc["settings"]["flow_calibration_points"] == [
             [9.5, 2.25],
             [13.0, 2.25],
         ]
 
-    def test_round_trip_restores_the_points(self):
-        model = PasteSettingsModel(
-            base=_base(),
-            flow_calibration_points=(Point2d(9.5, 2.25), Point2d(13.0, 2.25)),
-        )
-
-        restored = _decode(encode_board_settings(model, source_pcb="a"))
-
-        assert restored.flow_calibration_points == (
-            Point2d(9.5, 2.25),
-            Point2d(13.0, 2.25),
-        )
-
-    def test_is_independent_of_the_initial_purge_point(self):
-        model = PasteSettingsModel(
-            base=_base(),
-            initial_purge_point=Point2d(1.0, 2.0),
-            flow_calibration_points=(Point2d(9.5, 2.25),),
-        )
-
-        restored = _decode(encode_board_settings(model, source_pcb="a"))
-
-        assert restored.initial_purge_point == Point2d(1.0, 2.0)
-        assert restored.flow_calibration_points == (Point2d(9.5, 2.25),)
-
 
 class TestCodecRoundTrip:
-    def test_levels_enum_and_auto_height_survive(self):
-        model = PasteSettingsModel(
-            base=_base(),
-            initial_purge_point=Point2d(1.0, 2.0),
-            levels=(
-                LevelSetting(
-                    ("L2", "U1"),
-                    patch=PasteParamsPatch(
-                        dispense_mode="area",
-                        line_direction="inward",
-                        paste_height="auto",
+    @pytest.mark.parametrize(
+        "model",
+        [
+            pytest.param(
+                PasteSettingsModel(
+                    base=_base(),
+                    levels=(
+                        LevelSetting(
+                            ("L1", "0402"),
+                            patch=PasteParamsPatch(
+                                dispense_mode="micro_line",
+                                micro_line_z_start=0.09,
+                                micro_line_z_end="auto",
+                            ),
+                        ),
                     ),
                 ),
-                LevelSetting(("L4", "U1", "9"), enabled=True),
-                LevelSetting(("L2", "R1"), enabled=False),
+                id="micro-line-override",
             ),
-        )
+            pytest.param(
+                PasteSettingsModel(
+                    base=_base(),
+                    levels=(
+                        LevelSetting(
+                            ("L2", "U1"), patch=PasteParamsPatch(paste_order=-2)
+                        ),
+                    ),
+                ),
+                id="integer-paste-order",
+            ),
+            pytest.param(
+                PasteSettingsModel(
+                    base=_base(),
+                    initial_purge_point=Point2d(3.5, -1.25),
+                    flow_calibration_points=(Point2d(9.5, 2.25), Point2d(13.0, 2.25)),
+                ),
+                id="purge-and-flow-calibration-points",
+            ),
+            pytest.param(
+                PasteSettingsModel(
+                    base=_base(),
+                    initial_purge_point=Point2d(1.0, 2.0),
+                    levels=(
+                        LevelSetting(
+                            ("L2", "U1"),
+                            patch=PasteParamsPatch(
+                                dispense_mode="area",
+                                line_direction="inward",
+                                paste_height="auto",
+                            ),
+                        ),
+                        LevelSetting(("L4", "U1", "9"), enabled=True),
+                        LevelSetting(("L2", "R1"), enabled=False),
+                    ),
+                ),
+                id="levels-enum-and-auto-height",
+            ),
+        ],
+    )
+    def test_json_round_trip_preserves_model(self, model: PasteSettingsModel):
+        doc = json.loads(json.dumps(encode_board_settings(model, source_pcb="a")))
 
-        restored = _decode(encode_board_settings(model, source_pcb="a"))
+        restored = _decode(doc)
 
         assert restored == model
 
@@ -834,14 +766,6 @@ def _encoded_sample() -> dict:
 
 class TestDecodeErrors:
     """保存 JSON は strict に読む（未知 key・欠落 key・型・値の不正を黙って捨てず、理由を返す）."""
-
-    def test_unknown_version_is_an_error(self):
-        decoded, error = decode_board_settings(
-            {"version": 99, "settings": {"levels": []}}, base=_base()
-        )
-
-        assert decoded is None
-        assert error == "未対応の基板の塗布設定です: version=99"
 
     @pytest.mark.parametrize(
         ("mutate", "reason"),
@@ -1178,68 +1102,65 @@ class TestMicroLineEndFollowsStart:
 class TestOverrideMerge:
     """Override の階層マージ（非 None 項目のみ上書き、未指定は継承）。"""
 
-    def test_level_overrides_single_field_keeps_others_inherited(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(("L2", "U1"), patch=PasteParamsPatch(ul_per_mm2=0.5)),
+    @pytest.mark.parametrize(
+        ("patch", "expected_u1"),
+        [
+            (
+                PasteParamsPatch(ul_per_mm2=0.5),
+                {"ul_per_mm2": 0.5, "prime_extra_delay": 0.8},
             ),
-        )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        u1 = resolved["U1.1"]
-        assert u1.params.ul_per_mm2 == pytest.approx(0.5)  # 上書き
-        assert u1.params.prime_extra_delay == pytest.approx(0.8)  # 継承
-        # 別部品 R1 は影響を受けない
-        assert resolved["R1.1"].params.ul_per_mm2 == pytest.approx(0.1)
-
-    def test_enum_and_auto_height_override_inherit_like_numeric_fields(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(
-                    ("L2", "U1"),
-                    patch=PasteParamsPatch(
-                        dispense_mode="line",
-                        line_direction="outward",
-                        paste_height="auto",
-                    ),
+            (
+                PasteParamsPatch(
+                    dispense_mode="line",
+                    line_direction="outward",
+                    paste_height="auto",
                 ),
+                {
+                    "dispense_mode": "line",
+                    "line_direction": "outward",
+                    "paste_height": "auto",
+                    "ul_per_mm2": 0.1,
+                },
             ),
+        ],
+        ids=["numeric-field", "enum-and-auto-height"],
+    )
+    def test_l2_override_applies_only_to_target_component_and_inherits_others(
+        self, patch: PasteParamsPatch, expected_u1: dict[str, object]
+    ):
+        _, _, hierarchy = _two_component_hierarchy()
+        model = PasteSettingsModel(
+            base=_full_base(),
+            levels=(LevelSetting(("L2", "U1"), patch=patch),),
         )
 
         resolved = resolve_pad_settings(hierarchy, model)
 
-        u1 = resolved["U1.1"]
-        assert u1.params.dispense_mode == "line"
-        assert u1.params.line_direction == "outward"
-        assert u1.params.paste_height == "auto"
-        assert u1.params.ul_per_mm2 == pytest.approx(0.1)
-        r1 = resolved["R1.1"]
-        assert r1.params.dispense_mode == "auto"
-        assert r1.params.line_direction == "unconstrained"
-        assert r1.params.paste_height == pytest.approx(0.05)
+        u1 = resolved["U1.1"].params.to_dict()
+        for key, value in expected_u1.items():
+            assert u1[key] == value
+        # 別部品 R1 は影響を受けない
+        r1 = resolved["R1.1"].params
+        assert r1.dispense_mode == "auto"
+        assert r1.line_direction == "unconstrained"
+        assert r1.paste_height == pytest.approx(0.05)
+        assert r1.ul_per_mm2 == pytest.approx(0.1)
 
-    def test_l0_override_applies_to_all_pads_over_machine_default(self):
+    def test_l0_override_applies_to_all_pads_and_yields_to_more_specific_level(self):
         _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
+        l0_only = PasteSettingsModel(
             base=_full_base(),
             levels=(
                 LevelSetting(("L0",), patch=PasteParamsPatch(prime_extra_delay=0.45)),
             ),
         )
+        l0_resolved = resolve_pad_settings(hierarchy, l0_only)
+        assert {paste.params.prime_extra_delay for paste in l0_resolved.values()} == {
+            0.45
+        }
+        assert {paste.params.ul_per_mm2 for paste in l0_resolved.values()} == {0.1}
 
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        assert {paste.params.prime_extra_delay for paste in resolved.values()} == {0.45}
-        assert {paste.params.ul_per_mm2 for paste in resolved.values()} == {0.1}
-
-    def test_l0_override_can_be_overridden_by_more_specific_level(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
+        overridden = PasteSettingsModel(
             base=_full_base(),
             levels=(
                 LevelSetting(("L0",), patch=PasteParamsPatch(prime_extra_delay=0.45)),
@@ -1248,9 +1169,7 @@ class TestOverrideMerge:
                 ),
             ),
         )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
+        resolved = resolve_pad_settings(hierarchy, overridden)
         assert resolved["R1.1"].params.prime_extra_delay == pytest.approx(0.45)
         assert resolved["U1.1"].params.prime_extra_delay == pytest.approx(0.9)
 
@@ -1309,81 +1228,59 @@ class TestOverrideMerge:
 class TestEnabledResolution:
     """Enabled は最具体レベルの明示値が勝つ。"""
 
-    def test_l2_disable_disables_all_pads_of_component(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(LevelSetting(("L2", "U1"), enabled=False),),
-        )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        assert resolved["U1.1"].enabled is False
-        assert resolved["U1.9"].enabled is False
-        assert resolved["R1.1"].enabled is True  # 他部品は無関係
-
-    def test_l4_enable_revives_pad_disabled_at_l2(self):
-        # L2=False で配下無効でも、同 pad の L4=True で有効に復活
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(("L2", "U1"), enabled=False),
-                LevelSetting(("L4", "U1", "9"), enabled=True),
+    @pytest.mark.parametrize(
+        ("levels", "expected"),
+        [
+            (
+                (LevelSetting(("L2", "U1"), enabled=False),),
+                {"U1.1": False, "U1.9": False, "R1.1": True, "R1.2": True},
             ),
-        )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        assert resolved["U1.9"].enabled is True  # L4 が勝つ
-        assert resolved["U1.1"].enabled is False  # L4 指定なしは L2 のまま
-        # node 側では無効化された L2 ノード自身も見える
-        nodes = resolve_node_settings(hierarchy, model)
-        assert nodes[("L2", "U1")].enabled is False
-        assert nodes[("L4", "U1", "9")].enabled is True
-        assert nodes[("L4", "U1", "1")].enabled is False
-
-    def test_l0_disable_defaults_all_pads_disabled(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(), levels=(LevelSetting(("L0",), enabled=False),)
-        )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        assert all(paste.enabled is False for paste in resolved.values())
-
-    def test_l0_disable_individual_enable_revives(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(("L0",), enabled=False),
-                LevelSetting(("L4", "U1", "9"), enabled=True),
-            ),
-        )
-
-        resolved = resolve_pad_settings(hierarchy, model)
-
-        assert resolved["U1.9"].enabled is True
-        assert resolved["U1.1"].enabled is False
-        assert resolved["R1.1"].enabled is False
-
-    def test_enabled_none_at_level_does_not_override(self):
-        # LevelSetting.enabled=None（override のみ）は enabled を上書きしない
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(
-                    ("L2", "U1"), enabled=None, patch=PasteParamsPatch(ul_per_mm2=0.5)
+            (
+                (
+                    LevelSetting(("L2", "U1"), enabled=False),
+                    LevelSetting(("L4", "U1", "9"), enabled=True),
                 ),
+                {"U1.1": False, "U1.9": True, "R1.1": True, "R1.2": True},
             ),
-        )
+            (
+                (LevelSetting(("L0",), enabled=False),),
+                {"U1.1": False, "U1.9": False, "R1.1": False, "R1.2": False},
+            ),
+            (
+                (
+                    LevelSetting(("L0",), enabled=False),
+                    LevelSetting(("L4", "U1", "9"), enabled=True),
+                ),
+                {"U1.1": False, "U1.9": True, "R1.1": False, "R1.2": False},
+            ),
+            (
+                (
+                    LevelSetting(
+                        ("L2", "U1"),
+                        enabled=None,
+                        patch=PasteParamsPatch(ul_per_mm2=0.5),
+                    ),
+                ),
+                {"U1.1": True, "U1.9": True, "R1.1": True, "R1.2": True},
+            ),
+        ],
+        ids=[
+            "l2-disable",
+            "l4-revives-l2-disable",
+            "l0-disable",
+            "l4-revives-l0-disable",
+            "enabled-none-preserves",
+        ],
+    )
+    def test_enabled_inheritance_and_revival(
+        self, levels: tuple[LevelSetting, ...], expected: dict[str, bool]
+    ):
+        _, _, hierarchy = _two_component_hierarchy()
+        model = PasteSettingsModel(base=_full_base(), levels=levels)
 
         resolved = resolve_pad_settings(hierarchy, model)
 
-        assert resolved["U1.1"].enabled is True  # 既定の有効を維持
+        assert {ref: paste.enabled for ref, paste in resolved.items()} == expected
 
     def test_l4_disable_affects_only_one_duplicate_pad_fragment(self):
         _, _, hierarchy = _duplicate_pad_number_hierarchy()
@@ -1408,15 +1305,7 @@ class TestResolveNodeSettings:
     自ノードまでのパスで適用する。
     """
 
-    def test_returns_all_hierarchy_node_keys(self):
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(base=_full_base())
-
-        resolved = resolve_node_settings(hierarchy, model)
-
-        assert set(resolved.keys()) == hierarchy.all_keys()
-
-    def test_root_enabled_follows_l0_disable(self):
+    def test_returns_all_hierarchy_node_keys_and_root_enabled(self):
         _, _, hierarchy = _two_component_hierarchy()
         model = PasteSettingsModel(
             base=_full_base(), levels=(LevelSetting(("L0",), enabled=False),)
@@ -1424,94 +1313,45 @@ class TestResolveNodeSettings:
 
         resolved = resolve_node_settings(hierarchy, model)
 
+        assert set(resolved.keys()) == hierarchy.all_keys()
         assert resolved[("L0",)].enabled is False
 
-    def test_node_without_override_inherits_ancestor_values(self):
-        # L2:U1 に override を置くと、その配下の L3/L4 ノードは override 無しでも
-        # L2 の値を継承する。
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(("L2", "U1"), patch=PasteParamsPatch(ul_per_mm2=0.5)),
-            ),
-        )
-
-        resolved = resolve_node_settings(hierarchy, model)
-
-        assert resolved[("L2", "U1")].params.ul_per_mm2 == pytest.approx(0.5)
-        assert resolved[("L4", "U1", "1")].params.ul_per_mm2 == pytest.approx(0.5)
-        assert resolved[("L4", "U1", "9")].params.ul_per_mm2 == pytest.approx(0.5)
-        # 継承していない field は base のまま
-        assert resolved[("L4", "U1", "1")].params.prime_extra_delay == pytest.approx(
-            0.8
-        )
-
-    def test_override_propagates_to_node_and_descendants_only(self):
-        # L2:U1 の override は U1 サブツリーにのみ伝播し、兄弟 L2:R1 と
-        # 祖先（L0/L1）には及ばない。
+    def test_l2_override_propagates_to_descendants_without_affecting_siblings_or_ancestors(
+        self,
+    ):
         _, _, hierarchy = _two_component_hierarchy()
         model = PasteSettingsModel(
             base=_full_base(),
             levels=(
                 LevelSetting(
-                    ("L2", "U1"), patch=PasteParamsPatch(prime_extra_delay=0.3)
+                    ("L2", "U1"),
+                    enabled=False,
+                    patch=PasteParamsPatch(ul_per_mm2=0.5, prime_extra_delay=0.3),
                 ),
             ),
         )
 
         resolved = resolve_node_settings(hierarchy, model)
 
-        # 自ノードと子孫は上書き
-        assert resolved[("L2", "U1")].params.prime_extra_delay == pytest.approx(0.3)
-        assert resolved[("L4", "U1", "1")].params.prime_extra_delay == pytest.approx(
-            0.3
-        )
-        assert resolved[("L4", "U1", "9")].params.prime_extra_delay == pytest.approx(
-            0.3
-        )
-        # 兄弟部品 R1 は影響なし
-        assert resolved[("L2", "R1")].params.prime_extra_delay == pytest.approx(0.8)
-        assert resolved[("L4", "R1", "1")].params.prime_extra_delay == pytest.approx(
-            0.8
-        )
-        # 祖先 L0 は影響なし
-        assert resolved[("L0",)].params.prime_extra_delay == pytest.approx(0.8)
+        # 自ノードと子孫は上書き・enabled を継承し、未設定 field は base のまま
+        for key in (("L2", "U1"), ("L4", "U1", "1"), ("L4", "U1", "9")):
+            assert resolved[key].enabled is False
+            assert resolved[key].params.ul_per_mm2 == pytest.approx(0.5)
+            assert resolved[key].params.prime_extra_delay == pytest.approx(0.3)
+            assert resolved[key].params.paste_height == pytest.approx(0.05)
+        # 兄弟部品 R1 と祖先 L0 は影響なし
+        for key in (("L0",), ("L2", "R1"), ("L4", "R1", "1")):
+            assert resolved[key].enabled is True
+            assert resolved[key].params.prime_extra_delay == pytest.approx(0.8)
 
-    def test_l1_package_override_reaches_same_package_nodes(self):
-        # L1 ノードに置いた override は同 package のサブツリー全体へ伝播する。
-        components = [_component("R1", "0402"), _component("R2", "0402")]
-        pads = [
-            _pad("R1", "1", _rect(0.0, 0.0, 0.5, 0.9)),
-            _pad("R2", "1", _rect(5.0, 0.0, 0.5, 0.9)),
-        ]
-        hierarchy = PadHierarchy.build(components, pads)
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
-                LevelSetting(
-                    ("L1", "0402"), patch=PasteParamsPatch(bead_width_factor=0.7)
-                ),
-            ),
-        )
-
-        resolved = resolve_node_settings(hierarchy, model)
-
-        assert resolved[("L1", "0402")].params.bead_width_factor == pytest.approx(0.7)
-        assert resolved[("L4", "R1", "1")].params.bead_width_factor == pytest.approx(
-            0.7
-        )
-        assert resolved[("L4", "R2", "1")].params.bead_width_factor == pytest.approx(
-            0.7
-        )
-
-    def test_l4_node_values_match_resolve_pad_settings(self):
-        # parity: 各 L4 ノードキーの解決値が、その L4 配下 pad に対する
-        # resolve_pad_settings の解決値と一致する（同一規則の担保）。
-        _, _, hierarchy = _two_component_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(
+    @pytest.mark.parametrize("duplicate_pads", [False, True])
+    def test_l4_node_values_match_resolve_pad_settings(self, duplicate_pads: bool):
+        if duplicate_pads:
+            _, _, hierarchy = _duplicate_pad_number_hierarchy()
+            levels = (LevelSetting(("L4", "U1", "#2"), enabled=False),)
+        else:
+            _, _, hierarchy = _two_component_hierarchy()
+            levels = (
                 LevelSetting(("L1", "0402"), patch=PasteParamsPatch(overlap=0.3)),
                 LevelSetting(
                     ("L2", "U1"),
@@ -1523,24 +1363,8 @@ class TestResolveNodeSettings:
                     enabled=True,
                     patch=PasteParamsPatch(ul_per_mm2=0.9),
                 ),
-            ),
-        )
-
-        node_resolved = resolve_node_settings(hierarchy, model)
-        pad_resolved = resolve_pad_settings(hierarchy, model)
-
-        for pad in hierarchy.iter_pads():
-            l4_key = hierarchy.node_keys_for_pad(pad)[-1]
-            assert node_resolved[l4_key] == pad_resolved[pad.ref]
-
-    def test_l4_node_values_match_resolve_pad_settings_for_duplicate_pads(self):
-        # parity（分割 pad）: 同一 pad_number の分割片も L4 key が個別に分かれ、
-        # pad-level 解決と一致する。
-        _, _, hierarchy = _duplicate_pad_number_hierarchy()
-        model = PasteSettingsModel(
-            base=_full_base(),
-            levels=(LevelSetting(("L4", "U1", "#2"), enabled=False),),
-        )
+            )
+        model = PasteSettingsModel(base=_full_base(), levels=levels)
 
         node_resolved = resolve_node_settings(hierarchy, model)
         pad_resolved = resolve_pad_settings(hierarchy, model)

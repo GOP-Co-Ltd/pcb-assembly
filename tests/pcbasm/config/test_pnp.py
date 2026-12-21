@@ -66,6 +66,7 @@ class TestPnpServo:
             open_close_id=None,
             closed_angle=None,
             open_angle=None,
+            rotation_speed=45.0,
         )
 
     def test_reads_every_key(self, tmp_path: Path):
@@ -101,18 +102,48 @@ class TestPnpServo:
             120,
         )
 
-    def test_port_is_required(self, tmp_path: Path):
-        path = _pnp_machine(tmp_path, "[pnp.servo]\nrotation_id = 1\n")
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("rotation_id", 0),
+            ("rotation_id", 253),
+            ("rotation_speed", 0.1),
+            ("rotation_speed", 90),
+            ("rotation_speed", 720),
+        ],
+    )
+    def test_accepts_valid_scalar_fields(
+        self, tmp_path: Path, field: str, value: float
+    ):
+        machine = load_machine(_pnp_machine(tmp_path, _servo(**{field: value})))
 
-        with pytest.raises(ConfigError) as raised:
-            load_machine(path)
+        assert machine.pnp is not None
+        assert machine.pnp.servo is not None
+        assert getattr(machine.pnp.servo, field) == value
 
-        assert "port" in str(raised.value)
-
-    @pytest.mark.parametrize("key", ["rotation_id", "open_close_id"])
-    @pytest.mark.parametrize("value", [-1, 254])
-    def test_id_outside_0_to_253_is_a_config_error(
-        self, tmp_path: Path, key: str, value: int
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("rotation_id", -1),
+            ("rotation_id", 254),
+            ("open_close_id", -1),
+            ("open_close_id", 254),
+            ("closed_angle", -1),
+            ("closed_angle", -0.01),
+            ("closed_angle", 360),
+            ("closed_angle", 360.5),
+            ("open_angle", -1),
+            ("open_angle", -0.01),
+            ("open_angle", 360),
+            ("open_angle", 360.5),
+            ("rotation_speed", 0),
+            ("rotation_speed", -10),
+            ("rotation_speed", 720.5),
+            ("rotation_speed", '"fast"'),
+        ],
+    )
+    def test_out_of_range_field_is_a_config_error(
+        self, tmp_path: Path, key: str, value: object
     ):
         path = _pnp_machine(tmp_path, _servo(**{key: value}))
 
@@ -121,79 +152,30 @@ class TestPnpServo:
 
         assert key in str(raised.value)
 
-    @pytest.mark.parametrize("value", [0, 253])
-    def test_id_accepts_both_ends_of_the_range(self, tmp_path: Path, value: int):
-        machine = load_machine(_pnp_machine(tmp_path, _servo(rotation_id=value)))
-
-        assert machine.pnp is not None
-        assert machine.pnp.servo is not None
-        assert machine.pnp.servo.rotation_id == value
-
-    def test_same_id_for_both_roles_is_a_config_error(self, tmp_path: Path):
-        path = _pnp_machine(tmp_path, _servo(rotation_id=1, open_close_id=1))
-
-        with pytest.raises(ConfigError) as raised:
-            load_machine(path)
-
-        assert "pnp.servo" in str(raised.value)
-
-    @pytest.mark.parametrize("key", ["closed_angle", "open_angle"])
-    @pytest.mark.parametrize("value", [-1, -0.01, 360, 360.5])
-    def test_angle_outside_0_to_360_is_a_config_error(
-        self, tmp_path: Path, key: str, value: float
+    @pytest.mark.parametrize(
+        ("toml_text", "expected_error"),
+        [
+            ("[pnp.servo]\nrotation_id = 1\n", "port"),
+            (_servo(rotation_id=1, open_close_id=1), "pnp.servo"),
+            (_servo(closed_angle=90.0, open_angle=90.0), "pnp.servo"),
+            (_servo(closed_angle=10.0, open_angle=190.5), "境目"),
+            (_servo(closed_angle=350.0, open_angle=169.5), "境目"),
+        ],
+        ids=[
+            "missing-port",
+            "same-id",
+            "same-angle",
+            "wraps-up",
+            "wraps-down",
+        ],
+    )
+    def test_invalid_servo_table_is_a_config_error(
+        self, tmp_path: Path, toml_text: str, expected_error: str
     ):
-        path = _pnp_machine(tmp_path, _servo(**{key: value}))
+        path = _pnp_machine(tmp_path, toml_text)
 
-        with pytest.raises(ConfigError) as raised:
+        with pytest.raises(ConfigError, match=expected_error):
             load_machine(path)
-
-        assert key in str(raised.value)
-
-    def test_rotation_speed_defaults_to_45_degrees_per_second(self, tmp_path: Path):
-        machine = load_machine(_pnp_machine(tmp_path, _servo()))
-
-        assert machine.pnp is not None
-        assert machine.pnp.servo is not None
-        assert machine.pnp.servo.rotation_speed == 45.0
-
-    @pytest.mark.parametrize("value", [0.1, 90, 720])
-    def test_rotation_speed_is_read(self, tmp_path: Path, value: float):
-        machine = load_machine(_pnp_machine(tmp_path, _servo(rotation_speed=value)))
-
-        assert machine.pnp is not None
-        assert machine.pnp.servo is not None
-        assert machine.pnp.servo.rotation_speed == value
-
-    @pytest.mark.parametrize("value", [0, -10, 720.5, '"fast"'])
-    def test_rotation_speed_outside_0_to_720_is_a_config_error(
-        self, tmp_path: Path, value: object
-    ):
-        path = _pnp_machine(tmp_path, _servo(rotation_speed=value))
-
-        with pytest.raises(ConfigError) as raised:
-            load_machine(path)
-
-        assert "rotation_speed" in str(raised.value)
-
-    def test_same_closed_and_open_angle_is_a_config_error(self, tmp_path: Path):
-        path = _pnp_machine(tmp_path, _servo(closed_angle=90.0, open_angle=90.0))
-
-        with pytest.raises(ConfigError) as raised:
-            load_machine(path)
-
-        assert "pnp.servo" in str(raised.value)
-
-    @pytest.mark.parametrize(("closed", "open_"), [(10.0, 190.5), (350.0, 169.5)])
-    def test_closed_to_open_over_half_a_turn_is_crossing_the_wrap(
-        self, tmp_path: Path, closed: float, open_: float
-    ):
-        """360° と 0° の境目をまたぐ開閉は、短い側が逆向きの長い経路に読まれる."""
-        path = _pnp_machine(tmp_path, _servo(closed_angle=closed, open_angle=open_))
-
-        with pytest.raises(ConfigError) as raised:
-            load_machine(path)
-
-        assert "境目" in str(raised.value)
 
     @pytest.mark.parametrize(("closed", "open_"), [(10.0, 190.0), (263.67, 83.67)])
     def test_closed_to_open_of_half_a_turn_is_accepted(
@@ -317,23 +299,21 @@ class TestPnpMotion:
             z=_KUROUSAGI_Z,
         )
 
-    def test_idle_timeout_defaults_to_five_minutes(self, tmp_path: Path):
-        machine = load_machine(_motion_machine(tmp_path))
+    @pytest.mark.parametrize(
+        ("idle_timeout", "expected"),
+        [(None, 300.0), (60, 60.0), (0, 0)],
+        ids=["default", "explicit", "zero-disables"],
+    )
+    def test_idle_timeout_is_read_with_five_minute_default(
+        self, tmp_path: Path, idle_timeout: float | None, expected: float
+    ):
+        motion = motion_table()
+        if idle_timeout is not None:
+            motion["idle_timeout"] = idle_timeout
+        machine = load_machine(_motion_machine(tmp_path, motion))
 
         assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.idle_timeout == 300.0
-
-    def test_idle_timeout_is_read(self, tmp_path: Path):
-        machine = load_machine(_motion_machine(tmp_path, _motion_with(idle_timeout=60)))
-
-        assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.idle_timeout == 60.0
-
-    def test_zero_idle_timeout_turns_the_auto_relax_off(self, tmp_path: Path):
-        machine = load_machine(_motion_machine(tmp_path, _motion_with(idle_timeout=0)))
-
-        assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.idle_timeout == 0
+        assert machine.pnp.motion.idle_timeout == expected
 
     @pytest.mark.parametrize("value", [0.5, -1, 2**32])
     def test_idle_timeout_outside_the_firmware_range_is_a_config_error(
@@ -471,23 +451,28 @@ class TestPnpMotion:
         assert key in str(raised.value)
         assert "pnp.motion.z" in str(raised.value)
 
-    @pytest.mark.parametrize("value", [1, 2, 128, 256])
-    def test_microsteps_are_powers_of_two_up_to_256(self, tmp_path: Path, value: int):
+    @pytest.mark.parametrize(
+        ("axis", "key", "value"),
+        [
+            ("z", "microsteps", 1),
+            ("z", "microsteps", 2),
+            ("z", "microsteps", 128),
+            ("z", "microsteps", 256),
+            ("z", "tmc_address", 0),
+            ("z", "tmc_address", 3),
+            ("x", "position_endstop", 0.0),
+            ("x", "position_endstop", 68.0),
+        ],
+    )
+    def test_accepts_valid_axis_boundary_values(
+        self, tmp_path: Path, axis: str, key: str, value: float
+    ):
         machine = load_machine(
-            _motion_machine(tmp_path, _motion_with("z", microsteps=value))
+            _motion_machine(tmp_path, _motion_with(axis, **{key: value}))
         )
 
         assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.z.microsteps == value
-
-    @pytest.mark.parametrize("value", [0, 3])
-    def test_tmc_address_accepts_both_ends(self, tmp_path: Path, value: int):
-        machine = load_machine(
-            _motion_machine(tmp_path, _motion_with("z", tmc_address=value))
-        )
-
-        assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.z.tmc_address == value
+        assert getattr(getattr(machine.pnp.motion, axis), key) == value
 
     @pytest.mark.parametrize(
         ("position_min", "position_max"), [(10.0, 10.0), (20.0, 10.0)]
@@ -521,29 +506,18 @@ class TestPnpMotion:
         assert "position_endstop" in str(raised.value)
         assert "pnp.motion.x" in str(raised.value)
 
-    @pytest.mark.parametrize("endstop", [0.0, 68.0])
-    def test_endstop_on_either_end_of_the_travel_is_accepted(
-        self, tmp_path: Path, endstop: float
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [("max_velocity", 1250.5), ("max_accel", 2.6e6)],
+        ids=["speed", "accel"],
+    )
+    def test_axis_over_the_firmware_limit_is_a_config_error(
+        self, tmp_path: Path, key: str, value: float
     ):
-        machine = load_machine(
-            _motion_machine(tmp_path, _motion_with("x", position_endstop=endstop))
-        )
+        """ファームの上限は max_velocity 500000 steps/s・accel 10⁹ steps/s²."""
+        path = _motion_machine(tmp_path, _motion_with("z", **{key: value}))
 
-        assert machine.pnp is not None and machine.pnp.motion is not None
-        assert machine.pnp.motion.x.position_endstop == endstop
-
-    def test_axis_speed_over_the_firmware_limit_is_a_config_error(self, tmp_path: Path):
-        """ファームの max_velocity は 500000 steps/s まで（400 steps/mm で 1250 mm/s）."""
-        path = _motion_machine(tmp_path, _motion_with("z", max_velocity=1250.5))
-
-        with pytest.raises(ConfigError, match="max_velocity"):
-            load_machine(path)
-
-    def test_axis_accel_over_the_firmware_limit_is_a_config_error(self, tmp_path: Path):
-        """ファームの accel は 10⁹ steps/s² まで（400 steps/mm で 2.5e6 mm/s²）."""
-        path = _motion_machine(tmp_path, _motion_with("z", max_accel=2.6e6))
-
-        with pytest.raises(ConfigError, match="max_accel"):
+        with pytest.raises(ConfigError, match=key):
             load_machine(path)
 
     @pytest.mark.parametrize("kinematics", ["corexy", "inversed_corexy"])
@@ -693,24 +667,24 @@ class TestPnpMotionLedAndLoadCell:
 class TestPnpGamepad:
     """[pnp.gamepad] はコントローラのスティックのデッドゾーン（設定ページに出る）."""
 
-    def test_defaults_when_the_table_is_absent(self, tmp_path: Path):
-        path = tmp_path / "machine.toml"
-        path.write_text(pnp_only(MINIMAL_MACHINE_TOML.read_text()), encoding="utf-8")
-
-        machine = load_machine(path)
+    @pytest.mark.parametrize(
+        ("toml_extra", "expected"),
+        [
+            ("", GamepadConfig(deadzone_xy=0.15, deadzone_z=0.15)),
+            (
+                "[pnp.gamepad]\ndeadzone_xy = 0.1\ndeadzone_z = 0.2\n",
+                GamepadConfig(deadzone_xy=0.1, deadzone_z=0.2),
+            ),
+        ],
+        ids=["absent", "explicit"],
+    )
+    def test_reads_gamepad_table(
+        self, tmp_path: Path, toml_extra: str, expected: GamepadConfig
+    ):
+        machine = load_machine(_pnp_machine(tmp_path, toml_extra))
 
         assert machine.pnp is not None
-        assert machine.pnp.gamepad == GamepadConfig(deadzone_xy=0.15, deadzone_z=0.15)
-
-    def test_reads_the_table(self, tmp_path: Path):
-        path = _pnp_machine(
-            tmp_path, "[pnp.gamepad]\ndeadzone_xy = 0.1\ndeadzone_z = 0.2\n"
-        )
-
-        machine = load_machine(path)
-
-        assert machine.pnp is not None
-        assert machine.pnp.gamepad == GamepadConfig(deadzone_xy=0.1, deadzone_z=0.2)
+        assert machine.pnp.gamepad == expected
 
     @pytest.mark.parametrize("key", ["deadzone_xy", "deadzone_z"])
     @pytest.mark.parametrize("value", [0, 0.5])

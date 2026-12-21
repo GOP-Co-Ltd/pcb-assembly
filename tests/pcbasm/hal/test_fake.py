@@ -343,18 +343,21 @@ class TestFakeServoBus:
     def bus(self) -> FakeServoBus:
         return FakeServoBus({1: ServoMode.STEP, 2: ServoMode.POSITION}, {2: 1000})
 
-    def test_answers_ping_only_for_known_ids(self, bus: FakeServoBus):
+    def test_initial_state_and_close_lifecycle(self, bus: FakeServoBus):
         assert bus.ping(1)
         assert bus.ping(2)
         assert not bus.ping(3)
-
-    def test_reports_the_mode_of_each_id(self, bus: FakeServoBus):
         assert bus.mode(1) == ServoMode.STEP
         assert bus.mode(2) == ServoMode.POSITION
-
-    def test_position_defaults_to_the_middle_of_the_raw_range(self, bus: FakeServoBus):
         assert bus.position(1) == 2048
         assert bus.position(2) == 1000
+        assert not bus.moving(1)
+        assert not bus.moving(2)
+        assert not bus.closed
+
+        bus.close()
+
+        assert bus.closed
 
     @pytest.mark.parametrize(
         "operate",
@@ -365,6 +368,18 @@ class TestFakeServoBus:
             lambda bus: bus.set_torque(9, True),
             lambda bus: bus.goto(9, 100),
             lambda bus: bus.step(9, 100),
+            lambda bus: bus.jam(9),
+            lambda bus: bus.set_id(9, 5),
+        ],
+        ids=[
+            "mode",
+            "position",
+            "moving",
+            "set_torque",
+            "goto",
+            "step",
+            "jam",
+            "set_id",
         ],
     )
     def test_operations_other_than_ping_on_unknown_id_are_servo_errors(
@@ -384,13 +399,6 @@ class TestFakeServoBus:
 
         assert (bus.speed(1), bus.speed(2)) == (DEFAULT_SPEED, 300)
 
-    @pytest.mark.parametrize("speed", [0, 32768])
-    def test_speed_outside_1_to_32767_is_refused(self, bus: FakeServoBus, speed: int):
-        with pytest.raises(ValueError):
-            bus.step(1, 100, speed=speed)
-
-        assert bus.position(1) == 2048
-
     def test_remaining_steps_accumulate_and_advance_consumes_them(
         self, bus: FakeServoBus
     ):
@@ -407,20 +415,6 @@ class TestFakeServoBus:
         bus.advance(1, 2000)  # 残りより多く進めても、goal で止まる
         assert bus.remaining_steps(1) == 0
 
-    def test_step_beyond_15_bits_is_refused(self, bus: FakeServoBus):
-        with pytest.raises(ValueError):
-            bus.step(1, 32768)
-
-        assert bus.remaining_steps(1) == 0
-
-    def test_advance_refuses_negative_steps(self, bus: FakeServoBus):
-        bus.step(1, 100)
-
-        with pytest.raises(ValueError):
-            bus.advance(1, -10)
-
-        assert bus.remaining_steps(1) == 100
-
     def test_acceleration_is_the_last_one_sent(self, bus: FakeServoBus):
         assert bus.acceleration(1) == DEFAULT_ACCELERATION
 
@@ -429,44 +423,86 @@ class TestFakeServoBus:
 
         assert (bus.acceleration(1), bus.acceleration(2)) == (50, 100)
 
-    @pytest.mark.parametrize("acceleration", [0, 255])
-    def test_acceleration_outside_1_to_254_is_refused(
-        self, bus: FakeServoBus, acceleration: int
+    @pytest.mark.parametrize(
+        ("operate", "check_unchanged"),
+        [
+            (
+                lambda bus: bus.step(1, 100, speed=0),
+                lambda bus: bus.position(1) == 2048,
+            ),
+            (
+                lambda bus: bus.step(1, 100, speed=32768),
+                lambda bus: bus.position(1) == 2048,
+            ),
+            (lambda bus: bus.step(1, 32768), lambda bus: bus.remaining_steps(1) == 0),
+            (
+                lambda bus: (bus.step(1, 100), bus.advance(1, -10)),
+                lambda bus: bus.remaining_steps(1) == 100,
+            ),
+            (
+                lambda bus: bus.step(1, 100, acceleration=0),
+                lambda bus: bus.remaining_steps(1) == 0,
+            ),
+            (
+                lambda bus: bus.step(1, 100, acceleration=255),
+                lambda bus: bus.remaining_steps(1) == 0,
+            ),
+            (
+                lambda bus: bus.goto(2, -1),
+                lambda bus: bus.commands == [] and bus.position(2) == 1000,
+            ),
+            (
+                lambda bus: bus.goto(2, 4096),
+                lambda bus: bus.commands == [] and bus.position(2) == 1000,
+            ),
+            (
+                lambda bus: bus.set_angle_limits(2, 1200, 900),
+                lambda bus: bus.angle_limits(2) == (0, 4095),
+            ),
+        ],
+        ids=[
+            "speed-zero",
+            "speed-over-max",
+            "step-over-15bit",
+            "advance-negative",
+            "accel-zero",
+            "accel-over-max",
+            "goto-negative",
+            "goto-over-max",
+            "angle-limits-inverted",
+        ],
+    )
+    def test_invalid_arguments_raise_value_error_without_side_effects(
+        self,
+        bus: FakeServoBus,
+        operate: Callable[[FakeServoBus], object],
+        check_unchanged: Callable[[FakeServoBus], bool],
     ):
         with pytest.raises(ValueError):
-            bus.step(1, 100, acceleration=acceleration)
+            operate(bus)
 
-        assert bus.remaining_steps(1) == 0
+        assert check_unchanged(bus)
 
-    def test_torque_enabled_follows_set_torque_and_release_all(self, bus: FakeServoBus):
-        assert not bus.torque_enabled(1)
-
-        bus.set_torque(1, True)
-        assert bus.torque_enabled(1)
-        bus.release_all()
-        assert not bus.torque_enabled(1)
-
-    def test_goto_is_refused_in_step_mode(self, bus: FakeServoBus):
-        with pytest.raises(ServoError):
-            bus.goto(1, 100)
-
-        assert bus.position(1) == 2048
-
-    def test_step_is_refused_in_position_mode(self, bus: FakeServoBus):
-        with pytest.raises(ServoError):
-            bus.step(2, 100)
-
-        assert bus.position(2) == 1000
-
-    @pytest.mark.parametrize("position", [-1, 4096])
-    def test_goto_outside_the_raw_range_is_refused_without_recording(
-        self, bus: FakeServoBus, position: int
+    @pytest.mark.parametrize(
+        ("operate", "servo_id", "expected_pos"),
+        [
+            (lambda bus: bus.goto(1, 100), 1, 2048),
+            (lambda bus: bus.step(2, 100), 2, 1000),
+            (lambda bus: bus.goal(1), 1, 2048),
+        ],
+        ids=["goto-in-step-mode", "step-in-position-mode", "goal-in-step-mode"],
+    )
+    def test_mode_mismatched_operations_raise_servo_error(
+        self,
+        bus: FakeServoBus,
+        operate: Callable[[FakeServoBus], object],
+        servo_id: int,
+        expected_pos: int,
     ):
-        with pytest.raises(ValueError):
-            bus.goto(2, position)
+        with pytest.raises(ServoError):
+            operate(bus)
 
-        assert bus.commands == []
-        assert bus.position(2) == 1000
+        assert bus.position(servo_id) == expected_pos
 
     def test_goto_moves_to_the_absolute_position_at_once(self, bus: FakeServoBus):
         bus.goto(2, 3000)
@@ -484,10 +520,6 @@ class TestFakeServoBus:
 
         bus.step(1, 4096 * 3)
         assert bus.position(1) == 3900
-
-    def test_is_not_moving_without_a_command(self, bus: FakeServoBus):
-        assert not bus.moving(1)
-        assert not bus.moving(2)
 
     @pytest.mark.parametrize(
         ("servo_id", "move"),
@@ -515,22 +547,21 @@ class TestFakeServoBus:
         assert bus.moving(2)
         assert not bus.moving(1)
 
-    def test_jam_of_an_unanswered_id_is_a_servo_error(self, bus: FakeServoBus):
-        with pytest.raises(ServoError):
-            bus.jam(9)
-
     def test_set_mode_changes_the_mode_and_is_recorded(self, bus: FakeServoBus):
         bus.set_mode(2, ServoMode.STEP)
 
         assert bus.mode(2) == ServoMode.STEP
         assert bus.commands == [ServoCommand(2, "mode", 3)]
 
-    def test_release_all_turns_every_torque_off(self, bus: FakeServoBus):
+    def test_torque_enabled_and_release_all_control_torque(self, bus: FakeServoBus):
+        assert not bus.torque_enabled(1)
         bus.set_torque(1, True)
         bus.set_torque(2, True)
+        assert bus.torque_enabled(1)
 
         bus.release_all()
 
+        assert not bus.torque_enabled(1)
         assert bus.commands[-1] == ServoCommand(254, "torque", 0)
         bus.turn_by_hand(1, 100)  # トルクが切れているので手で回せる
         bus.turn_by_hand(2, 200)
@@ -582,16 +613,6 @@ class TestFakeServoBus:
 
         assert (bus.goal(2), bus.position(2)) == (1100, 1500)
 
-    def test_goal_is_refused_in_step_mode(self, bus: FakeServoBus):
-        with pytest.raises(ServoError):
-            bus.goal(1)
-
-    def test_unusable_angle_limits_are_refused(self, bus: FakeServoBus):
-        with pytest.raises(ValueError):
-            bus.set_angle_limits(2, 1200, 900)
-
-        assert bus.angle_limits(2) == (0, 4095)
-
     def test_commands_is_a_snapshot(self, bus: FakeServoBus):
         commands = bus.commands
         bus.set_torque(1, True)
@@ -639,10 +660,6 @@ class TestFakeServoBus:
         assert (bus.mode(5), bus.position(5)) == (ServoMode.POSITION, 1000)
         assert bus.commands == [ServoCommand(2, "id", 5)]
 
-    def test_set_id_of_an_unanswered_id_is_a_servo_error(self, bus: FakeServoBus):
-        with pytest.raises(ServoError):
-            bus.set_id(9, 5)
-
     def test_set_id_onto_a_used_id_makes_it_crowded(self, bus: FakeServoBus):
         bus.set_id(2, 1)
 
@@ -677,13 +694,6 @@ class TestFakeServoBus:
         assert first.mode is ServoMode.STEP
         assert (bus.mode(1), bus.position(1)) == (ServoMode.POSITION, 300)
 
-    def test_close_marks_the_bus_closed(self, bus: FakeServoBus):
-        assert not bus.closed
-
-        bus.close()
-
-        assert bus.closed
-
 
 class TestFakeGamepad:
     """テストが設定した入力を返し、切断も模擬する."""
@@ -699,18 +709,14 @@ class TestFakeGamepad:
 
         assert gamepad.state() == pressed
 
-    def test_disconnect_makes_state_raise(self):
+    def test_disconnect_and_close_lifecycle(self):
         gamepad = FakeGamepad(GamepadState(left_trigger=1.0))
+        assert not gamepad.closed
 
         gamepad.disconnect()
 
         with pytest.raises(GamepadError, match="切断"):
             gamepad.state()
 
-    def test_close_marks_the_gamepad_closed(self):
-        gamepad = FakeGamepad()
-        assert not gamepad.closed
-
         gamepad.close()
-
         assert gamepad.closed

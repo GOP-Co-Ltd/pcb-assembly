@@ -156,12 +156,28 @@ class TestMachineSettings:
     def test_missing_keys_read_as_none(self, machine_config: MachineConfigFile):
         values = machine_config.values()
 
-        assert values["solder.initial_purge_ul"] is None
-        assert values["solder.defaults.bead_width_factor"] is None
-        assert values["solder.defaults.boundary_margin"] is None
-        assert values["solder.auto.area_short_side_factor"] is None
-        assert values["alignment.refine_max_short_side"] is None
-        assert values["probe.lift_height"] is None
+        for key in (
+            "solder.initial_purge_ul",
+            "solder.defaults.bead_width_factor",
+            "solder.defaults.boundary_margin",
+            "solder.auto.area_short_side_factor",
+            "solder.nozzle.cap.position",
+            "solder.nozzle.clean.position",
+            "solder.nozzle.clean.press_depth",
+            "solder.volume_correction.calibration_file",
+            "solder.volume_correction.crop_size_mm",
+            "alignment.region_size_px",
+            "alignment.region_overlap",
+            "alignment.refine_max_short_side",
+            "probe.lift_height",
+            "audio.device",
+            "audio.volume",
+            "settle.move_sec",
+            "settle.probe_sec",
+            "detection.sample_count",
+            "detection.minimum_sample_count",
+        ):
+            assert values[key] is None, key
 
     @pytest.mark.parametrize(
         ("key", "value"),
@@ -189,8 +205,19 @@ class TestMachineSettings:
             ("solder.nozzle.clean.purge_ul", 0.0),
             ("solder.nozzle.clean.stroke", 0.0),
             ("solder.nozzle.clean.passes", 0),
+            # 空ファイル名・0 秒待機は無効化 / 待機スキップとして受理する
+            ("solder.volume_correction.calibration_file", ""),
+            ("solder.volume_correction.settle_seconds", 0.0),
+            ("settle.move_sec", 0.0),
             ("alignment.region_size_px", 160),
             ("alignment.region_overlap", 0.25),
+            ("alignment.refine_max_short_side", 0.0),
+            ("alignment.refine_max_short_side", 0.25),
+            # 境界: 1 は有効な最小値
+            ("camera.crop.width", 1),
+            ("camera.crop.height", 1),
+            ("audio.volume", 0.0),
+            ("audio.volume", 1.0),
         ],
     )
     def test_write_then_reread_reflects_value(
@@ -288,8 +315,30 @@ class TestMachineSettings:
             ("solder.nozzle.clean.stroke", -0.01),
             ("solder.nozzle.clean.wipe_speed", 0.0),
             ("solder.nozzle.clean.passes", -1),
+            ("solder.volume_correction.amount_ul", 0.0),
+            ("solder.volume_correction.crop_size_mm", 0.0),
+            ("solder.volume_correction.settle_seconds", -1.0),
+            ("alignment.region_size_px", 0),
+            ("alignment.region_overlap", -0.01),
+            ("alignment.region_overlap", 1.0),
+            ("alignment.refine_max_short_side", True),
+            ("alignment.refine_max_short_side", -0.01),
+            ("alignment.refine_max_short_side", float("nan")),
+            ("alignment.refine_max_short_side", float("inf")),
+            ("alignment.refine_max_short_side", float("-inf")),
+            ("alignment.blur_ksize", 0),
+            ("alignment.blur_ksize", -1),
+            ("alignment.blur_ksize", 2),
+            ("alignment.blur_ksize", 4),
             # int フィールドへ整数でない float
             ("alignment.blur_ksize", 5.5),
+            ("camera.crop.width", 0),
+            ("camera.crop.width", -1),
+            ("camera.crop.height", 0),
+            ("camera.crop.height", -1),
+            ("settle.move_sec", -0.1),
+            ("detection.sample_count", 0),
+            ("detection.minimum_sample_count", 0),
             ("audio.volume", float("nan")),
             ("audio.volume", -0.01),
             ("audio.volume", 1.01),
@@ -387,13 +436,6 @@ class TestNozzlePositionFields:
 
     Repo fixture には座標を入れない（未教示が既定状態）ため、欠落時は None。
     """
-
-    def test_missing_positions_read_as_none(self, machine_config: MachineConfigFile):
-        values = machine_config.values()
-
-        assert values["solder.nozzle.cap.position"] is None
-        assert values["solder.nozzle.clean.position"] is None
-        assert values["solder.nozzle.clean.press_depth"] is None
 
     def test_position_is_written_as_three_toml_keys(
         self, machine_config: MachineConfigFile, config_dir: Path
@@ -527,102 +569,12 @@ class TestWholeDocumentValidation:
         assert path.read_bytes() == broken
 
 
-class TestPadAlignRegionSettings:
-    """重複領域の寸法・overlap 設定を読み書きする."""
-
-    def test_missing_region_settings_read_as_none(
-        self, machine_config: MachineConfigFile
-    ):
-        values = machine_config.values()
-
-        assert values["alignment.region_size_px"] is None
-        assert values["alignment.region_overlap"] is None
-        assert values["alignment.refine_max_short_side"] is None
-
-    @pytest.mark.parametrize("threshold", [0.0, 0.25])
-    def test_write_refinement_threshold_then_reread_reflects_value(
-        self, machine_config: MachineConfigFile, threshold: float
-    ):
-        key = "alignment.refine_max_short_side"
-
-        machine_config.write({key: threshold})
-
-        assert machine_config.values()[key] == pytest.approx(threshold)
-
-    @pytest.mark.parametrize(
-        "threshold",
-        [True, -0.01, float("nan"), float("inf"), float("-inf")],
-        ids=["bool", "negative", "nan", "positive-infinity", "negative-infinity"],
-    )
-    def test_invalid_refinement_threshold_raises(
-        self, machine_config: MachineConfigFile, threshold: MachineSettingValue
-    ):
-        with pytest.raises(InvalidSettingError, match="refine_max_short_side"):
-            machine_config.write({"alignment.refine_max_short_side": threshold})
-
-    @pytest.mark.parametrize(
-        ("key", "value"),
-        [
-            ("alignment.region_size_px", 0),
-            ("alignment.region_overlap", -0.01),
-            ("alignment.region_overlap", 1.0),
-        ],
-    )
-    def test_invalid_values_raise(
-        self, machine_config: MachineConfigFile, key: str, value
-    ):
-        with pytest.raises(InvalidSettingError):
-            machine_config.write({key: value})
-
-
-class TestCopperPreprocessingSettings:
-    """銅箔前処理の blur 設定を書き込みの検証で確かめる."""
-
-    @pytest.mark.parametrize("blur_ksize", [0, -1, 2, 4])
-    def test_rejects_blur_kernel_that_is_not_positive_and_odd(
-        self, machine_config: MachineConfigFile, blur_ksize: int
-    ):
-        with pytest.raises(InvalidSettingError, match="blur_ksize"):
-            machine_config.write({"alignment.blur_ksize": blur_ksize})
-
-
-class TestCameraCropFields:
-    """camera.crop.width / camera.crop.height は 1 以上の整数.
-
-    入力したそばから保存する UI では 0 や負値が書かれやすいので、スキーマの検証で拒否する。
-    """
-
-    @pytest.mark.parametrize("key", ["camera.crop.width", "camera.crop.height"])
-    @pytest.mark.parametrize("value", [0, -1])
-    def test_non_positive_value_raises(
-        self, machine_config: MachineConfigFile, key: str, value: int
-    ):
-        with pytest.raises(InvalidSettingError):
-            machine_config.write({key: value})
-
-    @pytest.mark.parametrize("key", ["camera.crop.width", "camera.crop.height"])
-    def test_minimum_valid_value_is_accepted(
-        self, machine_config: MachineConfigFile, key: str
-    ):
-        # 境界: 1 は有効な最小値
-        machine_config.write({key: 1})
-
-        values = machine_config.values()
-        assert values[key] == 1
-
-
 class TestAudioFields:
     """`[audio]` の読み書き.
 
-    Repo fixture には `[audio]` を入れない（未設定でも既定値で鳴るのが要件）ため、 欠落時は None、write
-    後は round-trip する。
+    Repo fixture には `[audio]` を入れない（未設定でも既定値で鳴るのが要件）ため、
+    空白除去とテーブル新規作成時のコメント保持を検証する。
     """
-
-    def test_missing_audio_reads_as_none(self, machine_config: MachineConfigFile):
-        values = machine_config.values()
-
-        assert values["audio.device"] is None
-        assert values["audio.volume"] is None
 
     def test_write_then_reread_reflects_values(self, machine_config: MachineConfigFile):
         machine_config.write(
@@ -632,15 +584,6 @@ class TestAudioFields:
         values = machine_config.values()
         assert values["audio.device"] == "plughw:CARD=Audio,DEV=0"
         assert values["audio.volume"] == 0.25
-
-    @pytest.mark.parametrize("volume", [0.0, 1.0])
-    def test_volume_boundaries_are_accepted(
-        self, machine_config: MachineConfigFile, volume: float
-    ):
-        machine_config.write({"audio.volume": volume})
-
-        values = machine_config.values()
-        assert values["audio.volume"] == volume
 
     def test_creating_audio_table_keeps_existing_comments(
         self, machine_config: MachineConfigFile, config_dir: Path
@@ -655,15 +598,9 @@ class TestAudioFields:
 
 
 class TestFlowCalibrationFields:
-    """運転時流量キャリブレーション設定の読み書き."""
+    """運転時流量キャリブレーション設定のネスト節作成."""
 
     _PREFIX = "solder.volume_correction"
-
-    def test_missing_settings_read_as_none(self, machine_config: MachineConfigFile):
-        values = machine_config.values()
-
-        assert values[f"{self._PREFIX}.calibration_file"] is None
-        assert values[f"{self._PREFIX}.crop_size_mm"] is None
 
     def test_write_creates_the_nested_section(self, machine_config: MachineConfigFile):
         machine_config.write(
@@ -680,42 +617,9 @@ class TestFlowCalibrationFields:
         assert values[f"{self._PREFIX}.amount_ul"] == 0.25
         assert values[f"{self._PREFIX}.crop_size_mm"] == 2.4
 
-    def test_an_empty_file_name_is_accepted_as_the_way_to_disable(
-        self, machine_config: MachineConfigFile
-    ):
-        machine_config.write({f"{self._PREFIX}.calibration_file": ""})
-
-        assert machine_config.values()[f"{self._PREFIX}.calibration_file"] == ""
-
-    @pytest.mark.parametrize("key", ["amount_ul", "crop_size_mm"])
-    def test_rejects_non_positive_dimensions(
-        self, machine_config: MachineConfigFile, key: str
-    ):
-        with pytest.raises(InvalidSettingError):
-            machine_config.write({f"{self._PREFIX}.{key}": 0.0})
-
-    def test_zero_settle_seconds_is_accepted_as_the_way_to_skip_the_wait(
-        self, machine_config: MachineConfigFile
-    ):
-        machine_config.write({f"{self._PREFIX}.settle_seconds": 0.0})
-
-        assert machine_config.values()[f"{self._PREFIX}.settle_seconds"] == 0.0
-
-    def test_rejects_a_negative_settle_time(self, machine_config: MachineConfigFile):
-        with pytest.raises(InvalidSettingError):
-            machine_config.write({f"{self._PREFIX}.settle_seconds": -1.0})
-
 
 class TestSettleAndDetectionFields:
-    """`[settle]` / `[detection]` の読み書き（どちらも省略可のセクション）."""
-
-    def test_missing_sections_read_as_none(self, machine_config: MachineConfigFile):
-        values = machine_config.values()
-
-        assert values["settle.move_sec"] is None
-        assert values["settle.probe_sec"] is None
-        assert values["detection.sample_count"] is None
-        assert values["detection.minimum_sample_count"] is None
+    """`[settle]` / `[detection]` の読み書きと相互制約."""
 
     def test_write_then_reread_reflects_values(self, machine_config: MachineConfigFile):
         machine_config.write(
@@ -732,25 +636,6 @@ class TestSettleAndDetectionFields:
         assert values["settle.probe_sec"] == 0.2
         assert values["detection.sample_count"] == 20
         assert values["detection.minimum_sample_count"] == 8
-
-    def test_zero_settle_is_accepted(self, machine_config: MachineConfigFile):
-        machine_config.write({"settle.move_sec": 0.0})
-
-        assert machine_config.values()["settle.move_sec"] == 0.0
-
-    @pytest.mark.parametrize(
-        ("key", "value"),
-        [
-            ("settle.move_sec", -0.1),
-            ("detection.sample_count", 0),
-            ("detection.minimum_sample_count", 0),
-        ],
-    )
-    def test_invalid_values_are_rejected(
-        self, machine_config: MachineConfigFile, key: str, value: float
-    ):
-        with pytest.raises(InvalidSettingError):
-            machine_config.write({key: value})
 
     def test_minimum_above_sample_count_is_rejected(
         self, machine_config: MachineConfigFile

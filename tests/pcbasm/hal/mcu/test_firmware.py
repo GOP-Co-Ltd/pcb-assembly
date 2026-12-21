@@ -367,7 +367,11 @@ class TestContactStop:
         load_cell = load_firmware.load_cell
         assert load_cell is not None
         wait_until(lambda: load_cell.reading().grams != 0.0, what="荷重の変化")
-        time.sleep(0.3)  # 手のタールの 0.25 s の窓を、新しい値だけにする
+        end = time.monotonic() + 0.3
+        wait_until(
+            lambda: time.monotonic() >= end,
+            what="手のタールの 0.25 s の窓が新しい値だけになること",
+        )
         since = len(mcu.accepted())
 
         load_cell.tare()

@@ -11,6 +11,8 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Literal, overload, override
 
+import attrs
+
 from pcbasm.board import Board
 from pcbasm.config import MachineConfig
 from pcbasm.config.solder import SolderConfig
@@ -49,15 +51,15 @@ class JobAborted(Exception):
     """Abort 要求により協調的に中断されたことを示す（worker 内部制御用）."""
 
 
+@attrs.define(slots=True)
 class _PendingPrompt:
     """応答待ちプロンプト 1 件のワーカー側待機状態."""
 
-    def __init__(self, spec: PromptSpec) -> None:
-        self.id = uuid.uuid4().hex
-        self.spec = spec
-        self.answer: Answer | None = None
-        self.resolved = False
-        self.event = threading.Event()
+    spec: PromptSpec
+    id: str = attrs.field(factory=lambda: uuid.uuid4().hex)
+    answer: Answer | None = None
+    resolved: bool = False
+    event: threading.Event = attrs.field(factory=threading.Event)
 
 
 class JobChannel:
@@ -77,7 +79,7 @@ class JobChannel:
         ],
         notify_operator: Callable[[], None] = lambda: None,
     ) -> None:
-        self.record = record
+        self._record = record
         self._abort_event = threading.Event()
         self._commands: queue.Queue[Any] = queue.Queue()
         self._camera = camera
@@ -87,9 +89,13 @@ class JobChannel:
         self._pending_lock = threading.Lock()
         self._pending: _PendingPrompt | None = None
 
+    @property
+    def record(self) -> JobRecord:
+        return self._record
+
     def publish_status(self) -> None:
         """job_status イベントを発行する（中身は WS 送信時に最新化される）."""
-        self._publish({"type": "job_status", "job_id": self.record.id})
+        self._publish({"type": "job_status", "job_id": self._record.id})
 
     # --- ワーカー側（JobContext が呼ぶ） ---
 
@@ -103,15 +109,15 @@ class JobChannel:
         self._apply_settings(values, files)
 
     def log(self, message: str) -> None:
-        self.record.append_log(message)
-        self._publish({"type": "log", "job_id": self.record.id, "line": message})
+        self._record.append_log(message)
+        self._publish({"type": "log", "job_id": self._record.id, "line": message})
 
     def progress(self, stage: str, percent: float | None) -> None:
-        self.record.set_progress(stage, percent)
+        self._record.set_progress(stage, percent)
         self._publish(
             {
                 "type": "progress",
-                "job_id": self.record.id,
+                "job_id": self._record.id,
                 "stage": stage,
                 "percent": percent,
             }
@@ -130,12 +136,12 @@ class JobChannel:
         pending = _PendingPrompt(spec)
         with self._pending_lock:
             self._pending = pending
-        self.record.set_pending_prompt((pending.id, spec))
-        self.record.set_status(JobStatus.WAITING_INPUT)
+        self._record.set_pending_prompt((pending.id, spec))
+        self._record.set_status(JobStatus.WAITING_INPUT)
         self._publish(
             {
                 "type": "prompt",
-                "job_id": self.record.id,
+                "job_id": self._record.id,
                 "prompt": prompt_payload(pending.id, spec),
             }
         )
@@ -158,11 +164,11 @@ class JobChannel:
             raise
 
         self._discard_pending(pending)
-        self.record.set_status(JobStatus.RUNNING)
+        self._record.set_status(JobStatus.RUNNING)
         self._publish(
             {
                 "type": "prompt_resolved",
-                "job_id": self.record.id,
+                "job_id": self._record.id,
                 "prompt_id": pending.id,
             }
         )
@@ -175,7 +181,7 @@ class JobChannel:
         with self._pending_lock:
             if self._pending is pending:
                 self._pending = None
-        self.record.set_pending_prompt(None)
+        self._record.set_pending_prompt(None)
 
     def notify_operator(self) -> None:
         """オペレータ待ちに入ったことを機体スピーカーで知らせる.
@@ -209,7 +215,7 @@ class JobChannel:
 
     def update_params(self, updates: Mapping[str, ParamValue]) -> None:
         """Record へ patch を適用する（prompt / sleep 待機中でも反映）."""
-        self.record.update_params(updates)
+        self._record.update_params(updates)
 
     def submit(self, command: Mapping[str, Any]) -> None:
         """WS command をワーカーの待ち行列へ積む."""

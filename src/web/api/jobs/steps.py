@@ -20,7 +20,7 @@ from pcbasm.board import Board, Outline
 from pcbasm.gcode import GCode
 from pcbasm.geometry import Point2d
 from pcbasm.hal import Camera, KlipperClient, MotionStage, Speed, XYZStage
-from pcbasm.machine.commands import COMMAND_TIMEOUT, to_gcode
+from pcbasm.machine.commands import COMMAND_TIMEOUT, MachineCommand, to_gcode
 from pcbasm.machine.motion_commands import execute_motion_command
 from pcbasm.pasting.applicator import PasteApplicator
 from pcbasm.pasting.paste_volume.calibration import (
@@ -150,6 +150,25 @@ def validation_reason(exc: ValidationError) -> str:
     )
 
 
+def _validate_machine_command(
+    ctx: JobContext, command: Mapping[str, Any]
+) -> tuple[MachineCommand | None, bool]:
+    """WS command を MachineCommand へ検証・変換する.
+
+    Returns:
+        ``(MachineCommand, True)``（実行対象）、``(None, True)``（マシン操作だが不正でログ済み）、
+        または ``(None, False)``（マシン操作でない command）。
+    """
+    try:
+        request = MachineCommandRequest.model_validate(command)
+    except ValidationError as exc:
+        if exc.errors()[0]["type"] in _NOT_MACHINE_COMMAND:
+            return None, False
+        ctx.log(f"コマンドを実行できません: {validation_reason(exc)}")
+        return None, True
+    return to_command(request), True
+
+
 def handle_machine_command(
     ctx: JobContext,
     klipper: KlipperClient,
@@ -163,15 +182,11 @@ def handle_machine_command(
         type がマシン操作でない command は False（log は呼び出し側の責務）。
         送信の失敗はジョブを失敗させるため握りつぶさない
     """
+    parsed, handled = _validate_machine_command(ctx, command)
+    if parsed is None:
+        return handled
     try:
-        request = MachineCommandRequest.model_validate(command)
-    except ValidationError as exc:
-        if exc.errors()[0]["type"] in _NOT_MACHINE_COMMAND:
-            return False
-        ctx.log(f"コマンドを実行できません: {validation_reason(exc)}")
-        return True
-    try:
-        commands = to_gcode(to_command(request), stage, lambda: ctx.machine)
+        commands = to_gcode(parsed, stage, lambda: ctx.machine)
     except ValueError as exc:
         ctx.log(f"コマンドを実行できません: {exc}")
         return True
@@ -191,15 +206,11 @@ def handle_motion_command(
         type がマシン操作でない command は False（log は呼び出し側の責務）。
         ステージの失敗（MotionError）はジョブを失敗させるため握りつぶさない
     """
+    parsed, handled = _validate_machine_command(ctx, command)
+    if parsed is None:
+        return handled
     try:
-        request = MachineCommandRequest.model_validate(command)
-    except ValidationError as exc:
-        if exc.errors()[0]["type"] in _NOT_MACHINE_COMMAND:
-            return False
-        ctx.log(f"コマンドを実行できません: {validation_reason(exc)}")
-        return True
-    try:
-        execute_motion_command(to_command(request), stage)
+        execute_motion_command(parsed, stage)
     except ValueError as exc:
         ctx.log(f"コマンドを実行できません: {exc}")
     return True

@@ -9,7 +9,6 @@ from shapely import Polygon
 from pcbasm.board import Layer, Pad
 from pcbasm.geometry import Point2d
 from pcbasm.pasting.initial_purge import (
-    ResolvedInitialPurge,
     resolve_initial_purge,
     resolve_initial_purge_for,
     validate_initial_purge_point,
@@ -58,7 +57,7 @@ class TestResolveInitialPurge:
         )
 
         assert error is None
-        assert isinstance(resolved, ResolvedInitialPurge)
+        assert resolved is not None
         assert resolved.point == large.center
         assert resolved.source == "default"
         assert resolved.amount_ul == pytest.approx(0.1)
