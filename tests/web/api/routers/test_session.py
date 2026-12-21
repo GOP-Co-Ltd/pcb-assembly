@@ -127,7 +127,7 @@ class TestStateApi:
         machine_config.write(
             {
                 "solder.nozzle.clean.position": [10.0, 20.0, -30.0],
-                "solder.nozzle.clean.press_depth": 0.4,
+                "solder.nozzle.clean.contact_force_g": 12.0,
             }
         )
 

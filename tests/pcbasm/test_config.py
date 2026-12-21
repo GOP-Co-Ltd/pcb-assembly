@@ -23,6 +23,7 @@ from pcbasm.config.settle import SettleConfig
 from pcbasm.config.solder import (
     AutoModeConfig,
     DispenserConfig,
+    NozzleCapConfig,
     NozzleCleanConfig,
     NozzleConfig,
     NozzleOffsetConfig,
@@ -727,15 +728,33 @@ class TestNozzlePosition:
             load_machine(path)
 
 
+class TestNozzleCap:
+    """NozzleCap の押し込み荷重（座標が未教示でも読み、検証する）."""
+
+    def test_force_only_section_is_untaught_but_keeps_press_force(self, tmp_path: Path):
+        machine = _machine_with(tmp_path, "[solder.nozzle.cap]\npress_force_g = 35.0\n")
+
+        cap = machine.require_solder().nozzle.cap
+        assert cap.position is None
+        assert cap.press_force_g == 35.0
+
+    @pytest.mark.parametrize("press_force_g", [0.0, -10.0, float("nan"), float("inf")])
+    def test_rejects_non_positive_press_force(self, press_force_g: float):
+        with pytest.raises(ValueError, match="press_force_g"):
+            NozzleCapConfig(press_force_g=press_force_g)
+
+
 class TestNozzleClean:
     """NozzleClean の動作値（座標が未教示でも読み、検証する）."""
 
     def test_motion_only_section_is_untaught_but_keeps_its_values(self, tmp_path: Path):
-        """設定ページから押し込み量だけ保存した状態（座標はまだ教示していない）."""
-        machine = _machine_with(tmp_path, "[solder.nozzle.clean]\npress_depth = 0.4\n")
+        """設定ページから接触荷重だけ保存した状態（座標はまだ教示していない）."""
+        machine = _machine_with(
+            tmp_path, "[solder.nozzle.clean]\ncontact_force_g = 12.0\n"
+        )
 
         assert machine.require_solder().nozzle.clean == NozzleCleanConfig(
-            press_depth=0.4
+            contact_force_g=12.0
         )
 
     def test_reads_recorded_values(self, tmp_path: Path):
@@ -743,13 +762,13 @@ class TestNozzleClean:
             tmp_path,
             "[solder.nozzle.clean]\n"
             "x = 10.0\ny = 20.0\nz = -30.0\n"
-            "press_depth = 0.4\npurge_ul = 0.3\n"
+            "contact_force_g = 12.0\npurge_ul = 0.3\n"
             "stroke = 1.5\npasses = 3\nwipe_speed = 8.0\n",
         )
 
         assert machine.require_solder().nozzle.clean == NozzleCleanConfig(
             position=Point3d(10.0, 20.0, -30.0),
-            press_depth=0.4,
+            contact_force_g=12.0,
             purge_ul=0.3,
             stroke=1.5,
             passes=3,
@@ -759,7 +778,8 @@ class TestNozzleClean:
     @pytest.mark.parametrize(
         ("key", "value"),
         [
-            ("press_depth", -0.1),
+            ("contact_force_g", 0.0),
+            ("contact_force_g", -0.1),
             ("purge_ul", -1.0),
             ("stroke", -1.0),
             ("passes", -1),
@@ -788,7 +808,6 @@ class TestNozzleClean:
         [
             ("passes", 0),
             ("passes", 1),
-            ("press_depth", 0.0),
             ("purge_ul", 0.0),
             ("stroke", 0.0),
         ],

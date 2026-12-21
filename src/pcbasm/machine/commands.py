@@ -12,7 +12,7 @@ import attrs
 
 from pcbasm.config import MachineConfig
 from pcbasm.gcode import GCode
-from pcbasm.hal import XYZStage
+from pcbasm.hal import KlipperLoadCell, XYZStage
 from pcbasm.vision import load_focus_z
 
 # 1 回の送信の timeout [s]。M400 で到達を待つので長め
@@ -62,7 +62,7 @@ class MoveToCap:
 
 @attrs.frozen
 class Tare:
-    """ステージのロードセルの今の荷重を 0 にする（新ファームの機体だけ）."""
+    """ステージのロードセルの今の荷重を 0 にする."""
 
 
 @attrs.frozen
@@ -76,14 +76,18 @@ type MachineCommand = Home | Jog | Move | Relax | FocusZ | MoveToCap | Tare | Ra
 
 
 def to_gcode(
-    command: MachineCommand, stage: XYZStage, machine: Callable[[], MachineConfig]
+    command: MachineCommand,
+    stage: XYZStage,
+    machine: Callable[[], MachineConfig],
+    *,
+    load_cell: KlipperLoadCell | None = None,
 ) -> GCode:
     """命令を送る G-code にする（relax 以外は M400 で到達を待つ）.
 
     設定は焦点 Z とキャップ位置のときだけ読む。設定エラーでもホーミング・ジョグ・脱力はできる。
 
     Raises:
-        ValueError: 可動域外、焦点 Z が無い、キャップ位置が未記録、Klipper の機体で使えない命令（Tare）の場合
+        ValueError: 可動域外、焦点 Z が無い、キャップ位置が未記録、または [load_cell_probe] の無い機体で Tare の場合
     """
     match command:
         case Home(axes=axes):
@@ -112,9 +116,11 @@ def to_gcode(
                 raise ValueError("ノズルキャップ位置が未記録です")
             commands = stage.travel_to(cap)
         case Tare():
-            raise ValueError(
-                "タール（TARE）はこの機体では使えません（ロードセルのある新ファームの機体だけの操作です）"
-            )
+            if load_cell is None or not load_cell.is_available():
+                raise ValueError(
+                    "タール（TARE）はこの機体では使えません（printer.cfg に [load_cell_probe] がありません）"
+                )
+            commands = load_cell.tare_gcode()
         case RawGCode(text=text):
             commands = GCode(text)
     return commands + GCode.wait_for_done()

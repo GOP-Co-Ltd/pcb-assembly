@@ -18,10 +18,16 @@ from pcbasm.config import ConfigError
 from pcbasm.errors import DeviceError
 from pcbasm.gcode import GCode
 from pcbasm.geometry import Point3d
-from pcbasm.hal import KlipperClient, MotionStage, MotionState, XYZStage
+from pcbasm.hal import (
+    KlipperClient,
+    KlipperLoadCell,
+    MotionStage,
+    MotionState,
+    XYZStage,
+)
 from pcbasm.machine.commands import COMMAND_TIMEOUT, to_gcode
 from pcbasm.machine.devices import Devices
-from pcbasm.machine.labels import position_label
+from pcbasm.machine.labels import load_label, position_label
 from pcbasm.machine.motion_commands import (
     execute_motion_command,
     motion_homed_axes,
@@ -58,8 +64,20 @@ router = APIRouter(prefix="/api/machine")
 emergency_stop_router = APIRouter(prefix="/api")
 
 
+def _klipper_load_label(klipper: KlipperClient) -> str | None:
+    """``[load_cell_probe]`` がある Klipper 機体の荷重表示文字列（無ければ None）."""
+    load_cell = KlipperLoadCell(klipper)
+    try:
+        if not load_cell.is_available():
+            return None
+        reading = load_cell.read()
+    except (httpx.HTTPError, RuntimeError, KeyError):
+        return None
+    return load_label(reading.force_g, calibrated=reading.calibrated)
+
+
 def fetch_status(klipper: KlipperClient) -> KlipperStatus:
-    """Klipper から位置と homed_axes を取得する。失敗時は connected=False."""
+    """Klipper から位置・homed_axes・ロードセル荷重を取得する。失敗時は connected=False."""
     try:
         position = klipper.get_status("gcode_move", "gcode_position")
         homed_axes = klipper.get_status("toolhead", "homed_axes")
@@ -71,6 +89,7 @@ def fetch_status(klipper: KlipperClient) -> KlipperStatus:
         position=Position.model_validate(point, from_attributes=True),
         position_label=position_label(point),
         homed_axes=homed_axes,
+        load_label=_klipper_load_label(klipper),
     )
 
 
@@ -117,7 +136,7 @@ def post_command(
 ) -> KlipperStatus:
     """命令の G-code を Klipper へ送り、完了後の位置と homed_axes を返す.
 
-    400: 可動域外・フォーカス Z 未設定・キャップ位置未記録・タール（新ファームの機体だけ） / 409: 装置が使用中 / 422: 命令の形の誤り /
+    400: 可動域外・フォーカス Z 未設定・キャップ位置未記録・ロードセル未構成時のタール / 409: 装置が使用中 / 422: 命令の形の誤り /
     502: Klipper 通信エラー・printer.cfg の不備。
 
     新ファームの機体ではステージで実行する（焦点 Z・キャップ位置・任意 G-code と、ロードセルが無いか値が来ていない
@@ -131,7 +150,10 @@ def post_command(
             with hal_errors_to_502():
                 klipper = devices.klipper(COMMAND_TIMEOUT)
                 commands = to_gcode(
-                    to_command(body), XYZStage(klipper), machine_config.machine
+                    to_command(body),
+                    XYZStage(klipper),
+                    machine_config.machine,
+                    load_cell=KlipperLoadCell(klipper),
                 )
                 klipper.send_gcode(commands)
                 return fetch_status(klipper)

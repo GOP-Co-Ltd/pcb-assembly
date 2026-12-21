@@ -24,7 +24,7 @@ class TestCoordinates:
 
 class TestCleanPositionLabel:
     def test_label_shows_the_recorded_surface_position(self):
-        """押し込み量は設定欄で編集するので含めない（含めると表示だけ古くなる）."""
+        """接触荷重は設定欄で編集するので含めない（含めると表示だけ古くなる）."""
         assert clean_position_label(Point3d(68.0, 53.0, -3.0)) == (
             "(68.00, 53.00, -3.00) mm"
         )

@@ -1,0 +1,25 @@
+{% extends "feature.html" %}
+{% import "partials/forms.html" as forms %}
+{% block main %}
+<h2>{{ feature_label }}</h2>
+{% if nozzle_clean_fields %}
+<section class="status-card nozzle-position-card">
+  <h3>動作設定</h3>
+  {# 入力後は即保存する（job_console.js が実行前に pendingSaves.flush() で送り終える）。 #}
+  <form class="paste-auto-thresholds" data-testid="nozzle-clean-settings" data-requires-control
+        data-machine-settings data-endpoint="/api/machine_config">
+    {% for field in nozzle_clean_fields %}
+    <label for="ncl-{{ field.key }}">{{ field.label }}
+      {{ forms.setting_input(field, "ncl", testid="nozzle-clean") }}
+    </label>
+    {% endfor %}
+  </form>
+</section>
+{% endif %}
+{% include "partials/job_form.html" %}
+{% include "partials/job_console.html" %}
+{% endblock %}
+{% block scripts %}
+{{ super() }}
+<script src="{{ static_asset('js/settings.js') }}"></script>
+{% endblock %}

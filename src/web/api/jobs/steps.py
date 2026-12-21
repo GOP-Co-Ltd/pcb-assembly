@@ -19,7 +19,14 @@ from pcbasm.align import AlignEvent, AlignStep, BoardFrame, measure_board_frame
 from pcbasm.board import Board, Outline
 from pcbasm.gcode import GCode
 from pcbasm.geometry import Point2d
-from pcbasm.hal import Camera, KlipperClient, MotionStage, Speed, XYZStage
+from pcbasm.hal import (
+    Camera,
+    KlipperClient,
+    KlipperLoadCell,
+    MotionStage,
+    Speed,
+    XYZStage,
+)
 from pcbasm.machine.commands import COMMAND_TIMEOUT, MachineCommand, to_gcode
 from pcbasm.machine.motion_commands import execute_motion_command
 from pcbasm.pasting.applicator import PasteApplicator
@@ -186,7 +193,9 @@ def handle_machine_command(
     if parsed is None:
         return handled
     try:
-        commands = to_gcode(parsed, stage, lambda: ctx.machine)
+        commands = to_gcode(
+            parsed, stage, lambda: ctx.machine, load_cell=KlipperLoadCell(klipper)
+        )
     except ValueError as exc:
         ctx.log(f"コマンドを実行できません: {exc}")
         return True

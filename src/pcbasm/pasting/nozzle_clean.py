@@ -1,16 +1,17 @@
-"""ノズル先端のクリーニング（パージ → 十字往復でこすり）.
+"""ノズル先端のクリーニング（5 mm 上空でパージ → 記録位置へ降下 → 十字往復でこすり → 退避）.
 
 ノズル先端の外周に残ったペーストは固まると最初の吐出量を乱し、塊のまま pad へ落ちる。
-クリーニング位置でその場に少量パージして先端内部の固まりを押し出してから、シリコン
-クリーナーへ押しつけて十字に往復し、外周の付着分を拭き取る。
+クリーニング位置の 5 mm 上空（``TRAVEL_Z`` 以下）で少量パージして先端内部の固まりを
+押し出してから、記録した接触位置へ降下して十字に往復し、外周の付着分を拭き取る。
 
 塗布ジョブでこれを呼ぶのは、初回パージを撮って塗布が写らなかったときだけ（詰まりの
 疑い）。判断とパージのやり直しは
 :func:`~pcbasm.pasting.purge_check.purge_with_cleaning` が持つ。
 
-位置は :class:`~pcbasm.config.dispenser.NozzleCleanConfig` の ``position`` がマシン座標で持ち、基板とは
-無関係なので board 補正を通さない。接近はノズルキャップへの駐機と同じ :meth:`~pcbasm.hal.XYZStage.travel_to` で、
-移動 G-code を組む関数は ``M400`` / ``M84`` を含めない。ジョブの開始時に :func:`resolve_nozzle_clean` が組んで可動域を確かめ、
+位置は :class:`~pcbasm.config.solder.NozzleCleanConfig` の ``position`` がマシン座標で持ち、
+基板とは無関係なので board 補正を通さない。接近はノズルキャップへの駐機と同じ
+:meth:`~pcbasm.hal.XYZStage.travel_to` で、移動 G-code を組む関数は ``M400`` / ``M84`` を含めない。
+ジョブの開始時に :func:`resolve_nozzle_clean` が組んで可動域を確かめ、
 送信は :func:`clean_nozzle` が行う。
 """
 
@@ -32,17 +33,24 @@ from pcbasm.pasting.labels import clean_position_label
 
 logger = logging.getLogger(__name__)
 
+# こすり前のパージを行う高さ（記録した接触位置から上への退避量 [mm]）
+CLEAN_PURGE_CLEARANCE_MM = 5.0
+
 # クリーニングを行わない理由（WebUI の「未記録」表示と文言を揃える）
 _NOT_RECORDED = "ノズルクリーニング: 位置が未記録のためスキップします"
 
 
-def _press_point(position: Point3d, clean: NozzleCleanConfig) -> Point3d:
-    """クリーニング面から ``press_depth`` だけ押し込んだ点（Z は 0 が上・負が下）."""
-    return Point3d(position.x, position.y, position.z - clean.press_depth)
+def purge_point(position: Point3d) -> Point3d:
+    """こすり前のパージ位置を返す（記録位置の 5 mm 上空、``TRAVEL_Z`` を超えない）."""
+    return Point3d(
+        position.x,
+        position.y,
+        min(TRAVEL_Z, position.z + CLEAN_PURGE_CLEARANCE_MM),
+    )
 
 
 def wipe_points(position: Point3d, clean: NozzleCleanConfig) -> Path:
-    """十字往復の点列を返す（マシン座標、全点が押し込み Z）.
+    """十字往復の点列を返す（マシン座標、全点が記録した接触 Z）.
 
     中心から X 方向へ ``±stroke`` 往復し、続いて Y 方向へ ``±stroke`` 往復する。これを
     ``passes`` 回繰り返す。各 pass の末尾の中心が次 pass の始点を兼ねるので中心は重複
@@ -50,7 +58,7 @@ def wipe_points(position: Point3d, clean: NozzleCleanConfig) -> Path:
 
     ``stroke`` か ``passes`` が 0 ならこすらない設定なので、中心 1 点だけを返す。
     """
-    center = _press_point(position, clean)
+    center = position
     if clean.stroke <= 0 or clean.passes <= 0:
         return Path((center,))
 
@@ -69,24 +77,24 @@ def wipe_points(position: Point3d, clean: NozzleCleanConfig) -> Path:
 
 
 def wipe_gcode(stage: XYZStage, position: Point3d, clean: NozzleCleanConfig) -> GCode:
-    """面 Z から押し込んで十字往復する移動コマンドを生成する.
+    """パージ位置から記録位置 Z へ降下して十字往復する移動コマンドを生成する.
 
-    押し込みの下降だけは退避移動の速度で行う（こすり速度とは独立に保つ）。こすりは
-    ``wipe_speed`` を stage の ``max_velocity`` で clamp した速度で走る。
+    降下は退避移動の速度で行い、こすりは ``wipe_speed`` を stage の ``max_velocity`` で
+    clamp した速度で走る。
 
     Raises:
-        ValueError: 押し込み Z かこすり経路が可動域外の場合
+        ValueError: 記録位置 Z かこすり経路が可動域外の場合
     """
     wipe_speed = Speed.absolute(min(clean.wipe_speed, stage.max_velocity))
-    return stage.move(
-        z=_press_point(position, clean).z, speed=stage.travel_speed
-    ) + stage.to_gcode(wipe_points(position, clean), speed=wipe_speed)
+    return stage.move(z=position.z, speed=stage.travel_speed) + stage.to_gcode(
+        wipe_points(position, clean), speed=wipe_speed
+    )
 
 
 def depart_gcode(stage: XYZStage) -> GCode:
     """こすり後に退避 Z へ戻す移動コマンドを生成する.
 
-    XY は動かさない。塗布シーケンスは「最初の点の上空」までしか上げないので、押し込み Z
+    XY は動かさない。塗布シーケンスは「最初の点の上空」までしか上げないので、接触 Z
     のまま次工程へ渡すと基板の上をその高さで走ってしまう。
     """
     return stage.move(z=TRAVEL_Z, speed=stage.travel_speed)
@@ -97,10 +105,10 @@ class NozzleCleanPlan:
     """可動域を検証済みのクリーニング G-code.
 
     Attributes:
-        position: クリーニング面の位置
+        position: 記録されたクリーニング位置（接触位置）
         clean: クリーニング動作の設定
-        approach: 面 Z までの接近
-        wipe: 押し込み・十字往復・退避
+        approach: パージ位置（記録位置の 5 mm 上空）までの接近
+        wipe: 記録位置への降下・十字往復・退避
     """
 
     position: Point3d
@@ -122,7 +130,7 @@ def plan_nozzle_clean(
         KeyError: printer.cfg に limits 用のセクション・キーが無い場合
     """
     try:
-        approach = stage.travel_to(position)
+        approach = stage.travel_to(purge_point(position))
         wipe = wipe_gcode(stage, position, clean) + depart_gcode(stage)
     except ValueError as exc:
         raise ValueError(f"クリーニング位置が可動域外です（{exc}）") from exc
@@ -160,7 +168,7 @@ def clean_nozzle(
     *,
     log: Callable[[str], None] | None = None,
 ) -> None:
-    """クリーニング位置でパージし、十字往復でこすってから退避する（ブロッキング）.
+    """パージ位置（5 mm 上空）でパージし、記録位置へ降下して十字往復でこすり退避する（ブロッキング）.
 
     ディスペンサーが有効な状態（``PasteApplicator`` の ``with`` の内側）で呼ぶ。
     リトラクトはしない。引き戻しは呼び出し側の :meth:`PasteApplicator.retract` が担い、
@@ -176,7 +184,7 @@ def clean_nozzle(
     klipper.send_gcode(plan.approach + GCode.wait_for_done())
     if clean.purge_ul > 0:
         applicator.load(clean.purge_ul)
-    # こすりと退避を 1 回で送り、押し込んだ状態を跨いで送信が分割されないようにする。
+    # 降下・こすり・退避を 1 回で送り、接触状態を跨いで送信が分割されないようにする。
     klipper.send_gcode(plan.wipe + GCode.wait_for_done())
 
     message = (

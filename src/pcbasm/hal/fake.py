@@ -141,8 +141,11 @@ class FakeKlipper(KlipperClient):
             },
             "toolhead": {"homed_axes": ""},
             "probe": {"last_z_result": 0.0},
+            "load_cell_probe": {"force_g": 0.0, "is_calibrated": True},
             "webhooks": {"state": "ready", "state_message": "Printer is ready"},
         }
+        # 仮想接触面 [surface_z, stiffness_g_per_mm, tare_force_g]（connection() と共有するため list）
+        self._load_cell_surface: list[tuple[float, float, float]] = []
         self._steppers: dict[str, float] = {}
         self._extruded: dict[str, float] = {}
         self._stepper_moves: list[StepperMove] = []
@@ -202,6 +205,20 @@ class FakeKlipper(KlipperClient):
     def set_status(self, object: str, attribute: str, value: Any) -> None:
         """``get_status`` が返す値を置く（初期位置もここで与える）."""
         self._status.setdefault(object, {})[attribute] = value
+        if object == "gcode_move" and attribute == "gcode_position":
+            self._update_load_cell_force()
+
+    def set_load_cell_surface(
+        self, z: float, *, stiffness_g_per_mm: float = 100.0
+    ) -> None:
+        """Z 座標に応じた仮想的なロードセル接触面を設定する（Z < z で荷重が増える）.
+
+        Args:
+            z: 接触面の Z 座標 [mm]
+            stiffness_g_per_mm: 押し込み 1 mm あたりの荷重増加 [g/mm]
+        """
+        self._load_cell_surface[:] = [(z, stiffness_g_per_mm, 0.0)]
+        self._update_load_cell_force()
 
     def fail_on(self, predicate: Callable[[GCode], bool]) -> None:
         """送信が predicate に当たったら、Moonraker の 400 と同じ KlipperError を送出させる."""
@@ -258,6 +275,8 @@ class FakeKlipper(KlipperClient):
                 self._move(params)
             case ["MANUAL_STEPPER", *params]:
                 self._move_stepper(dict(param.split("=", 1) for param in params))
+            case ["LOAD_CELL_TARE"]:
+                self._tare_load_cell()
 
     def _home(self, axes: list[str]) -> None:
         position = list(self._status["gcode_move"]["gcode_position"])
@@ -269,6 +288,7 @@ class FakeKlipper(KlipperClient):
         self._status["toolhead"]["homed_axes"] = "".join(
             axis for axis in _AXES if axis in homed
         )
+        self._update_load_cell_force()
 
     def _move(self, params: list[str]) -> None:
         position = list(self._status["gcode_move"]["gcode_position"])
@@ -280,6 +300,37 @@ class FakeKlipper(KlipperClient):
             value = float(word[1:])
             position[index] = position[index] + value if relative else value
         self._status["gcode_move"]["gcode_position"] = position
+        self._update_load_cell_force()
+
+    def _raw_surface_force(self) -> float:
+        if not self._load_cell_surface:
+            return 0.0
+        surface_z, stiffness, _ = self._load_cell_surface[0]
+        current_z = float(self._status["gcode_move"]["gcode_position"][2])
+        return max(0.0, (surface_z - current_z) * stiffness)
+
+    def _update_load_cell_force(self) -> None:
+        if not self._load_cell_surface:
+            return
+        if not self._status["load_cell_probe"].get("is_calibrated", True):
+            return
+        _, _, tare_force = self._load_cell_surface[0]
+        self._status["load_cell_probe"]["force_g"] = (
+            self._raw_surface_force() - tare_force
+        )
+
+    def _tare_load_cell(self) -> None:
+        if self._load_cell_surface:
+            surface_z, stiffness, _ = self._load_cell_surface[0]
+            self._load_cell_surface[0] = (
+                surface_z,
+                stiffness,
+                self._raw_surface_force(),
+            )
+            self._update_load_cell_force()
+            return
+        if self._status["load_cell_probe"].get("is_calibrated", True):
+            self._status["load_cell_probe"]["force_g"] = 0.0
 
     def _move_stepper(self, params: dict[str, str]) -> None:
         name = params["STEPPER"]

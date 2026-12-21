@@ -16,7 +16,7 @@
 
   const positionEl = document.getElementById("mc-position");
   const homedEl = document.getElementById("mc-homed");
-  // ロードセルの荷重の行（新ファームの機体だけテンプレートが出す）
+  // ロードセルの荷重の行（backend が load_label を返す機体だけ表示する）
   const loadRow = document.getElementById("mc-load-row");
   const loadEl = document.getElementById("mc-load");
   const absInputs = [...panel.querySelectorAll("[data-mc-abs]")];
@@ -215,7 +215,7 @@
     sendControl({ type: "relax" });
   });
 
-  // 新ファームの機体だけテンプレート側でボタンを出す（null ガード）
+  // ロードセルのタールボタン（load_label を返す機体だけ行ごと表示する）
   const tareButton = document.getElementById("mc-tare");
   if (tareButton) {
     tareButton.addEventListener("click", () => {

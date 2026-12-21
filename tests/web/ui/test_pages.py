@@ -58,6 +58,7 @@ _MACHINE_TOML_DEPENDENT_URLS = frozenset(
         "/paste_solder",
         "/loading",
         "/nozzle_cap",
+        "/nozzle_clean_test",
         "/copper_detection",
     }
 )
@@ -748,16 +749,34 @@ class TestNozzleCapPage:
         # 試運転はジョブなので、同じページで経過を見て中止できる
         assert 'data-job-name="nozzle_clean_test"' in response.text
         assert 'data-job-names="nozzle_clean_test"' in response.text
+        assert 'data-testid="nozzle-cap-settings"' in response.text
+        assert 'name="solder.nozzle.cap.press_force_g"' in response.text
         assert 'data-testid="nozzle-clean-settings"' in response.text
-        assert 'name="solder.nozzle.clean.press_depth"' in response.text
+        assert 'name="solder.nozzle.clean.contact_force_g"' in response.text
+        assert "solder.nozzle.clean.press_depth" not in response.text
+        # 接触荷重の入力欄は記録ボタンより前に置き、計測前にすぐ確認・変更できるようにする
+        assert response.text.index('data-testid="nozzle-clean-settings"') < (
+            response.text.index('data-testid="nozzle-clean-record"')
+        )
         # 座標は記録ボタンの管轄なので手打ち欄を並べない
         assert "solder.nozzle.clean.position" not in response.text
+
+    def test_nozzle_clean_test_page_shows_contact_force_and_clean_settings(
+        self, client: TestClient
+    ):
+        """塗布タブのノズルクリーニングのテストページでも接触荷重などの動作設定を編集できる."""
+        response = client.get("/nozzle_clean_test")
+
+        assert response.status_code == 200
+        assert 'data-testid="nozzle-clean-settings"' in response.text
+        assert 'name="solder.nozzle.clean.contact_force_g"' in response.text
+        assert 'data-job-name="nozzle_clean_test"' in response.text
 
     @pytest.mark.parametrize(
         ("toml_section", "expected_label"),
         [
             pytest.param(
-                "\n[solder.nozzle.clean]\nx = 10.0\ny = 20.0\nz = -30.0\npress_depth = 0.4\n",
+                "\n[solder.nozzle.clean]\nx = 10.0\ny = 20.0\nz = -30.0\ncontact_force_g = 12.0\n",
                 "(10.00, 20.00, -30.00) mm",
                 id="clean",
             ),
@@ -1002,9 +1021,11 @@ class TestUnsetMachineSettingsShowResolvedValues:
 
         text = client.get("/nozzle_cap").text
 
-        # NozzleClean の既定値（press_depth=0.5 / stroke=2.0 / passes=2）
-        assert 'name="solder.nozzle.clean.press_depth"' in text
-        assert 'placeholder="0.5"' in text
+        # NozzleCap / NozzleClean の既定値（press_force_g=50.0 / contact_force_g=10.0 / stroke=2.0 / passes=2）
+        assert 'name="solder.nozzle.cap.press_force_g"' in text
+        assert 'placeholder="50.0"' in text
+        assert 'name="solder.nozzle.clean.contact_force_g"' in text
+        assert 'placeholder="10.0"' in text
         assert 'placeholder="2.0"' in text
         assert 'placeholder="2"' in text
 

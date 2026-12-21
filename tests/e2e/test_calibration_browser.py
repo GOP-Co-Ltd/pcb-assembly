@@ -125,14 +125,44 @@ class TestNozzlePositionsOverBrowser:
         )
         _acquire_control(browser_page)
         field = browser_page.get_by_test_id(
-            "nozzle-clean-solder.nozzle.clean.press_depth"
+            "nozzle-clean-solder.nozzle.clean.contact_force_g"
         )
         field.wait_for(state="visible", timeout=10_000)
 
-        field.fill("0.4")
+        field.fill("12")
 
         _wait_machine_field(
-            live_server.base_url, "solder.nozzle.clean.press_depth", 0.4
+            live_server.base_url, "solder.nozzle.clean.contact_force_g", 12.0
+        )
+
+        cap_field = browser_page.get_by_test_id(
+            "nozzle-cap-solder.nozzle.cap.press_force_g"
+        )
+        cap_field.wait_for(state="visible", timeout=10_000)
+
+        cap_field.fill("40")
+
+        _wait_machine_field(
+            live_server.base_url, "solder.nozzle.cap.press_force_g", 40.0
+        )
+
+    def test_clean_contact_force_autosave_from_nozzle_clean_test_page(
+        self, live_server: LiveServer, live_ui: LiveUi, browser_page
+    ):
+        """塗布タブのノズルクリーニングのテストページからも接触荷重を即保存できる."""
+        browser_page.goto(
+            f"{live_ui.base_url}/nozzle_clean_test", wait_until="domcontentloaded"
+        )
+        _acquire_control(browser_page)
+        field = browser_page.get_by_test_id(
+            "nozzle-clean-solder.nozzle.clean.contact_force_g"
+        )
+        field.wait_for(state="visible", timeout=10_000)
+
+        field.fill("15")
+
+        _wait_machine_field(
+            live_server.base_url, "solder.nozzle.clean.contact_force_g", 15.0
         )
 
 

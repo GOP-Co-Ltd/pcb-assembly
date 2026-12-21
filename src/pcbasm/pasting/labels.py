@@ -40,9 +40,9 @@ def purge_selection_label(point: Point2d | None, default_point: Point2d | None) 
 
 
 def clean_position_label(position: Point3d) -> str:
-    """記録したクリーニング面の位置.
+    """記録したクリーニング位置（または実測した接触位置）.
 
-    押し込み量は同じ画面の設定欄で編集できるので、ここには含めない。 含めると設定を即保存したとき、表示だけが古いまま残る。
+    接触荷重は同じ画面の設定欄で編集できるので、ここには含めない。含めると設定を即保存したとき、表示だけが古いまま残る。
     """
     return f"{fmt_xyz(position)} mm"
 
